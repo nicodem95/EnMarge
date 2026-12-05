@@ -106,3 +106,80 @@ test("modifie une durée, déplace une étape sans estimation et garde les titre
   await page.getByRole("button", { name: "Semaine suivante" }).click();
   await expect(page.getByText("Rien de planifié pour ce jour.")).toBeVisible();
 });
+
+test("réordonne les étapes à la souris, au clavier et avec les boutons sans modifier leurs données", async ({ page }) => {
+  test.setTimeout(60_000);
+  await seedWeek(page);
+  await page.getByRole("button", { name: /Lire le texte.*Dossier de littérature/ }).click();
+  const dialog = page.getByRole("dialog");
+  const rows = dialog.locator(".detail-step");
+  const original = (await (await page.request.get("/api/demo-state")).json()).state.assignments[0].steps;
+  const source = await dialog.getByRole("button", { name: "Réordonner l’étape Lire le texte" }).boundingBox();
+  const target = await dialog.getByRole("button", { name: "Réordonner l’étape Revoir la séquence" }).boundingBox();
+  if (!source || !target) throw new Error("Missing drag handles.");
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 15 });
+  await page.mouse.up();
+  await expect(rows.first().getByRole("checkbox")).toHaveAccessibleName("Revoir la séquence");
+  await dialog.getByRole("button", { name: "Fermer" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /Lire le texte.*Dossier de littérature/ }).click();
+
+  const handle = dialog.getByRole("button", { name: "Réordonner l’étape Revoir la séquence" });
+  await handle.focus();
+  await page.keyboard.press("Space");
+  await expect(handle).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByText("Position 2 sur 4.", { exact: true })).toBeAttached();
+  await page.keyboard.press("Space");
+  await expect(rows.first().getByRole("checkbox")).toHaveAccessibleName("Lire le texte");
+  await dialog.getByRole("button", { name: "Descendre l’étape Lire le texte" }).click();
+  await expect(rows.first().getByRole("checkbox")).toHaveAccessibleName("Revoir la séquence");
+  await expect(dialog.getByRole("button", { name: "Monter l’étape Revoir la séquence" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Fermer" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible();
+  const restored = (await (await page.request.get("/api/demo-state")).json()).state.assignments[0].steps;
+  expect(restored).toEqual([original[1], original[0], original[2], original[3]]);
+});
+
+test("réordonne une étape par appui long tactile et permet d’annuler au clavier", async ({ page, browserName }) => {
+  test.setTimeout(60_000);
+  test.skip(browserName === "webkit", "WebKit Playwright ne permet pas de construire les événements Touch ; à valider sur iPhone réel.");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await seedWeek(page);
+  await page.getByRole("button", { name: /Lire le texte.*Dossier de littérature/ }).click();
+  const dialog = page.getByRole("dialog");
+  const first = dialog.getByRole("button", { name: "Réordonner l’étape Lire le texte" });
+  const next = dialog.getByRole("button", { name: "Réordonner l’étape Revoir la séquence" });
+  const source = await first.boundingBox();
+  const target = await next.boundingBox();
+  if (!source || !target) throw new Error("Missing touch handles.");
+  const start = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
+  const end = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+  await first.evaluate((element, point) => {
+    const touch = new Touch({ identifier: 1, target: element, clientX: point.x, clientY: point.y });
+    element.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] }));
+  }, start);
+  await page.waitForTimeout(300);
+  await first.evaluate((element, point) => {
+    const touch = new Touch({ identifier: 1, target: element, clientX: point.x, clientY: point.y });
+    element.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] }));
+  }, end);
+  await first.evaluate((element, point) => {
+    const touch = new Touch({ identifier: 1, target: element, clientX: point.x, clientY: point.y });
+    element.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], changedTouches: [touch] }));
+  }, end);
+  await expect(dialog.locator(".detail-step").first().getByRole("checkbox")).toHaveAccessibleName("Revoir la séquence");
+  await dialog.getByRole("button", { name: "Fermer" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /Lire le texte.*Dossier de littérature/ }).click();
+  await next.focus();
+  await page.keyboard.press("Space");
+  await expect(next).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByText("Position 2 sur 4.", { exact: true })).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(dialog.locator(".detail-step").first().getByRole("checkbox")).toHaveAccessibleName("Revoir la séquence");
+});

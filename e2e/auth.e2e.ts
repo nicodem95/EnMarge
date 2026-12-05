@@ -18,7 +18,7 @@ test("démarre la connexion Google avec le rappel Auth.js", async ({ page, baseU
   await expect(page.getByText("Google OAuth test")).toBeVisible();
 });
 
-test("rattache les données invitées, isole les comptes et déconnecte", async ({ page, context, baseURL }) => {
+test("démarre les comptes vides, conserve la session invitée et efface les données après confirmation", async ({ page, context, baseURL }) => {
   const databaseUrl = process.env.AUTH_TEST_DATABASE_URL;
   test.skip(!databaseUrl, "Nécessite une base de test isolée dans AUTH_TEST_DATABASE_URL.");
   if (!databaseUrl || !baseURL) throw new Error("Missing test database or base URL.");
@@ -51,35 +51,100 @@ test("rattache les données invitées, isole les comptes et déconnecte", async 
       data: guestState,
     });
     expect(saved.status()).toBe(204);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Profil", exact: true }).click();
+    await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+    await expect(page.getByText("Matière invitée", { exact: true })).toBeVisible();
 
     await context.addCookies([{ name: "authjs.session-token", value: tokenA, url: baseURL }]);
-    const claimedResponse = await context.request.get(`${baseURL}/api/demo-state`);
-    expect(claimedResponse.ok()).toBeTruthy();
-    const claimed = await claimedResponse.json();
-    expect(claimed.sessionId).toBe(guest.sessionId);
-    expect(claimed.claimedGuestSession).toBe(true);
-    expect(claimed.userId).toBe(userA);
-    expect(claimed.state).toEqual(guestState);
+    const accountResponse = await context.request.get(`${baseURL}/api/demo-state`);
+    expect(accountResponse.ok()).toBeTruthy();
+    const account = await accountResponse.json();
+    sessionIds.push(account.sessionId);
+    expect(account.sessionId).not.toBe(guest.sessionId);
+    expect(account.claimedGuestSession).toBe(false);
+    expect(account.userId).toBe(userA);
+    expect(account.state).toBeNull();
 
     await page.goto("/");
     await expect(page.getByText("Connectée à Compte A")).toBeVisible({ timeout: 15_000 });
+    const welcome = page.getByRole("dialog", { name: "Ajoute ta première matière" });
+    await expect(welcome).toBeVisible();
+    await welcome.getByRole("button", { name: "Plus tard", exact: true }).last().click();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Ajouter un rendu" })).toBeVisible();
+    await expect(welcome).toHaveCount(0);
+    await expect.poll(async () => (await (await context.request.get(`${baseURL}/api/demo-state`)).json()).state)
+      .toEqual({ assignments: [], subjects: [] });
+    await page.getByRole("button", { name: "Profil", exact: true }).click();
+    await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+    await expect(page.getByText("Matière invitée", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+    await page.getByLabel("Nom de la matière").fill("Matière du compte");
+    await page.getByRole("button", { name: "Créer la matière" }).click();
+    await expect(page.getByText("Matière du compte", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+    await page.getByLabel("Titre du rendu").fill("Rendu du compte");
+    await page.getByLabel("Matière").selectOption("Matière du compte");
+    await page.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
+    await page.getByRole("button", { name: "Créer le rendu" }).click();
+    const detail = page.getByRole("dialog");
+    await detail.getByLabel("Nouvelle étape").fill("Étape du compte");
+    await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+    await detail.getByRole("button", { name: "Fermer" }).click();
+    await expect.poll(async () => (await (await context.request.get(`${baseURL}/api/demo-state`)).json()).state.assignments[0]?.steps.length)
+      .toBe(1);
+    await page.reload();
+    await page.getByRole("button", { name: "Profil", exact: true }).click();
+    await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+    await expect(page.getByText("Matière du compte", { exact: true })).toBeVisible();
+
     await page.getByRole("button", { name: "Se déconnecter de Compte A" }).click();
     await expect(page.getByText("Démonstration sans compte")).toBeVisible({ timeout: 15_000 });
     const signedOut = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
-    sessionIds.push(signedOut.sessionId);
     expect(signedOut.userId).toBeNull();
-    expect(signedOut.sessionId).not.toBe(guest.sessionId);
+    expect(signedOut.sessionId).toBe(guest.sessionId);
+    expect(signedOut.state).toEqual(guestState);
 
     await context.addCookies([{ name: "authjs.session-token", value: tokenB, url: baseURL }]);
     const other = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
     sessionIds.push(other.sessionId);
     expect(other.userId).toBe(userB);
-    expect(other.sessionId).not.toBe(guest.sessionId);
-    expect(other.state).not.toEqual(guestState);
+    expect(other.sessionId).not.toBe(account.sessionId);
+    expect(other.state).toBeNull();
+    await page.goto("/");
+    await expect(welcome).toBeVisible();
+    await welcome.getByLabel("Nom de la matière").fill("Cinéma du compte B");
+    await welcome.getByLabel("Couleur de la matière").fill("#315b8a");
+    await welcome.getByRole("button", { name: "Créer la matière" }).click();
+    await expect(welcome).toHaveCount(0);
+    await expect.poll(async () => (await (await context.request.get(`${baseURL}/api/demo-state`)).json()).state?.subjects[0]?.name)
+      .toBe("Cinéma du compte B");
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Ajouter un rendu" })).toBeVisible();
+    await expect(welcome).toHaveCount(0);
 
     await context.addCookies([{ name: "authjs.session-token", value: tokenA2, url: baseURL }]);
     const restored = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
-    expect(restored.state).toEqual(guestState);
+    expect(restored.state.subjects.map((subject: { name: string }) => subject.name)).toEqual(["Matière du compte"]);
+    expect(restored.state.assignments[0].steps[0].title).toBe("Étape du compte");
+
+    await page.goto("/");
+    await page.getByText("Connectée à Compte A").click();
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.getByRole("button", { name: "Effacer mes données" }).click();
+    await page.getByRole("button", { name: "Profil", exact: true }).click();
+    await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+    await expect(page.getByText("Matière du compte", { exact: true })).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    const deletion = page.waitForResponse((response) =>
+      response.url().endsWith("/api/demo-state") && response.request().method() === "PUT" && response.status() === 204,
+    );
+    await page.getByRole("button", { name: "Effacer mes données" }).click();
+    await deletion;
+    await page.reload();
+    const cleared = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
+    expect(cleared.state).toEqual({ assignments: [], subjects: [] });
   } finally {
     await pool.query("delete from demo_sessions where id = any($1::uuid[])", [sessionIds]);
     await pool.query("delete from users where id = any($1::text[])", [[userA, userB]]);

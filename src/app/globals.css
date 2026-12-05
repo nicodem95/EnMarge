@@ -229,6 +229,12 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--cherry);
 .detail-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 24px; }
 .detail-heading span { color: var(--muted); font-size: 11px; }
 .detail-step { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.step-order { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.step-order span { flex: 1; color: var(--muted); font-size: 11px; }
+.step-order-help { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.drag-handle { touch-action: none; cursor: grab; }
+.step-dragging { position: relative; z-index: 1; background: var(--surface-warm); box-shadow: 0 4px 16px var(--line); }
+.step-dragging .drag-handle { cursor: grabbing; }
 .step-heading { display: flex; align-items: center; }
 .step-heading .step-check { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .step-edit { display: grid; gap: 10px; }
@@ -306,6 +312,8 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--cherry);
 .appearance-help { margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .theme-done { margin-top: 20px; width: 100%; }
 .subjects-section { padding-top: 44px; }
+.profile-actions { display: grid; gap: 12px; margin-top: 24px; }
+.profile-actions > button { justify-content: flex-start; }
 .subject-add-button { min-height: 44px; padding: 0 14px; border-radius: 999px; font-size: 12px; }
 .subject-inline { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 7px; font-size: 10px; font-weight: 700; line-height: 1.4; }
 .subject-form { margin: 20px 0; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }

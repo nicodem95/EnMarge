@@ -14,9 +14,15 @@ Les échéances non déposées sont signalées à partir de 72 heures avant la d
 
 Sur iPhone, pour que l'apparence change le soir, activer « Automatique » dans Réglages > Luminosité et affichage, puis choisir les horaires souhaités.
 
-Les matières, rendus et étapes sont enregistrés dans Neon. La démonstration fonctionne sans compte avec une session anonyme de navigateur ; la connexion Google permet ensuite de retrouver les données du compte sur ses appareils. Lors du premier rattachement, la session anonyme en cours est associée au compte si celui-ci n'a pas déjà de données ; les données déjà présentes dans un compte ne sont pas remplacées et les changements locaux non synchronisés sont conservés sur l'appareil. Une copie locale permet de garder les modifications si la base est temporairement inaccessible. Le thème reste enregistré localement. Ne pas utiliser cette démonstration pour des données importantes ou confidentielles.
+Les matières, rendus et étapes sont enregistrés dans Neon. La démonstration fonctionne sans compte avec une session anonyme de navigateur. Un nouveau compte Google commence vide et permet de retrouver ses propres données sur ses appareils : les données de la session invitée ne sont pas importées, et restent accessibles dans ce navigateur après déconnexion. Les comptes existants ne sont pas modifiés automatiquement. L'action « Effacer mes données », sous le nom du compte, permet de supprimer ses matières, rendus et étapes après confirmation. Une copie locale permet de garder les modifications si la base est temporairement inaccessible ; les changements non synchronisés d'une autre session restent conservés sur l'appareil. Le thème reste enregistré localement. Ne pas utiliser cette démonstration pour des données importantes ou confidentielles.
 
 Les autres vues et fonctionnalités du cahier des charges, ainsi que l'installation PWA et les notifications, restent à réaliser. Il ne s'agit pas encore de la version complète.
+
+La navigation propose Agenda, ajout rapide, Rendus et Profil. Les matières et leurs couleurs se gèrent dans Profil > Mes matières. À l'ouverture d'un compte sans matière, une fenêtre propose d'en créer une ; « Plus tard » conserve ce choix sur cet appareil pour ce compte. Il reste possible de créer une matière depuis le formulaire d'un rendu, sans perdre sa saisie. Les matières restent facultatives.
+
+Dans un rendu, l'ordre des étapes peut être modifié avec une poignée de glisser-déposer (appui long sur mobile) ou les boutons Monter/Descendre. Au clavier, utiliser Espace sur la poignée, les flèches puis Espace pour déposer, ou Échap pour annuler. L'ordre est sauvegardé ; les dates, durées et cases cochées restent inchangées. La réorganisation ne replanifie pas automatiquement le travail.
+
+Le réordonnancement à la souris, au clavier et avec les boutons est testé sur Chromium et WebKit, ainsi que sa persistance. Le geste tactile est simulé sur Chromium ; la construction d'événements Touch n'est pas prise en charge par WebKit Playwright dans cet environnement. L'appui long, le défilement pendant le déplacement et l'annulation restent à vérifier sur un véritable iPhone.
 
 ## Développement
 

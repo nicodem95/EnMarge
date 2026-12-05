@@ -37,7 +37,7 @@ export async function GET() {
     let session: { id: string; initialized: boolean; claimedGuestSession: boolean };
     let sessionToken: string | undefined;
     if (userId) {
-      session = await getOrCreateUserDemoSession(userId, token);
+      session = await getOrCreateUserDemoSession(userId);
     } else {
       const anonymousSession = await getOrCreateDemoSession(token);
       session = anonymousSession;
@@ -127,7 +127,7 @@ export async function PUT(request: Request) {
     }
 
     const session = userId
-      ? await getOrCreateUserDemoSession(userId, token)
+      ? await getOrCreateUserDemoSession(userId)
       : token ? await getDemoSession(token) : null;
     if (!session) {
       return NextResponse.json(

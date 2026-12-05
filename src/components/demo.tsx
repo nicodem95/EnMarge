@@ -1,7 +1,10 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, LogOut, Palette, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, GripVertical, LogOut, Palette, Pencil, Plus, RotateCcw, Trash2, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { signIn, signOut as authSignOut } from "next-auth/react";
 import { z } from "zod";
@@ -11,6 +14,7 @@ import { customThemeTokens, defaultTheme, palettes, themeSchema, THEME_STORAGE_K
 const STORAGE_KEY = "en-marge-demo-v2";
 const LEGACY_STORAGE_KEY = "en-marge-demo-v1";
 const PENDING_LOCAL_KEY = "en-marge-demo-pending-local";
+const ONBOARDING_KEY = "en-marge-first-subject";
 const DARK_SCHEME = "(prefers-color-scheme: dark)";
 const authSessionSchema = z.object({
   user: z.object({ name: z.string().nullish(), email: z.string().nullish() }).optional(),
@@ -103,25 +107,31 @@ function durationFromForm(form: FormData): number | null {
   return typeof value === "string" && value ? Number(value) : null;
 }
 
-function AssignmentForm({ assignment, subjects, onSubmit, formError, storageError, onCancel }: {
+function AssignmentForm({ assignment, subjects, onSubmit, formError, storageError, onCancel, onCreateSubject, subjectError }: {
   assignment?: Assignment;
   subjects: Subject[];
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   formError: string;
   storageError: string;
   onCancel?: () => void;
+  onCreateSubject: (event: React.FormEvent<HTMLFormElement>) => boolean;
+  subjectError: string;
 }) {
+  const [addingSubject, setAddingSubject] = useState(false);
+  const [selectedSubject, setSelectedSubject] = useState(assignment?.subject ?? "");
   return (
+    <>
     <form className="form" onSubmit={onSubmit}>
       <label>Titre du rendu <input name="title" required maxLength={200} placeholder="Ex. Dissertation sur le roman" defaultValue={assignment?.title} /></label>
       <label>Matière <span>facultatif</span>
-        <select name="subject" defaultValue={assignment?.subject ?? ""}>
+        <select name="subject" value={selectedSubject} onChange={(event) => setSelectedSubject(event.target.value)}>
           <option value="">Sans matière</option>
           {subjects.filter((subject) => !subject.archived || subject.name === assignment?.subject).map((subject) => (
             <option key={subject.name} value={subject.name}>{subject.name}{subject.archived ? " · archivée" : ""}</option>
           ))}
         </select>
       </label>
+      <button className="text-button" type="button" onClick={() => setAddingSubject((open) => !open)}>Créer une matière</button>
       <label>Date et heure limites <input name="deadline" type="datetime-local" required defaultValue={assignment?.deadline} /></label>
       <label>Consignes <span>facultatif</span><textarea name="instructions" rows={3} placeholder="Les indications de l’enseignant·e" defaultValue={assignment?.instructions} /></label>
       <label>Lien vers le sujet <span>facultatif</span><input name="documentUrl" type="url" placeholder="https://" defaultValue={assignment?.documentUrl} /></label>
@@ -131,15 +141,29 @@ function AssignmentForm({ assignment, subjects, onSubmit, formError, storageErro
       <button className="primary-button" type="submit">{assignment ? "Enregistrer les modifications" : "Créer le rendu"} <ArrowRight size={17} /></button>
       {onCancel && <button className="secondary-button" type="button" onClick={onCancel}>Annuler</button>}
     </form>
+    {addingSubject && <SubjectForm
+      onSubmit={(event) => {
+        const name = String(new FormData(event.currentTarget).get("subjectName") ?? "").trim();
+        if (onCreateSubject(event)) {
+          setSelectedSubject(name);
+          setAddingSubject(false);
+        }
+      }}
+      onCancel={() => setAddingSubject(false)}
+      formError={subjectError}
+      storageError={storageError}
+    />}
+    </>
   );
 }
 
-function SubjectForm({ subject, onSubmit, onCancel, formError, storageError }: {
+function SubjectForm({ subject, onSubmit, onCancel, formError, storageError, cancelLabel = "Annuler" }: {
   subject?: Subject;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
   formError: string;
   storageError: string;
+  cancelLabel?: string;
 }) {
   return (
     <form className="form subject-form" onSubmit={onSubmit}>
@@ -149,9 +173,32 @@ function SubjectForm({ subject, onSubmit, onCancel, formError, storageError }: {
       {storageError && <p className="form-error" role="alert">{storageError}</p>}
       <div className="subject-form-actions">
         <button className="primary-button" type="submit">{subject ? "Enregistrer la matière" : "Créer la matière"} <ArrowRight size={17} /></button>
-        <button className="secondary-button" type="button" onClick={onCancel}>Annuler</button>
+        <button className="secondary-button" type="button" onClick={onCancel}>{cancelLabel}</button>
       </div>
     </form>
+  );
+}
+
+function SortableStep({ id, title, index, count, disabled, onMove, children }: {
+  id: string;
+  title: string;
+  index: number;
+  count: number;
+  disabled: boolean;
+  onMove: (from: number, to: number) => void;
+  children: React.ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
+  return (
+    <div ref={setNodeRef} className={`detail-step${isDragging ? " step-dragging" : ""}`} style={{ transform: CSS.Transform.toString(transform), transition }}>
+      <div className="step-order">
+        <button ref={setActivatorNodeRef} {...attributes} {...listeners} className="icon-button drag-handle" disabled={disabled || count < 2} aria-label={`Réordonner l’étape ${title}`}><GripVertical size={18} /></button>
+        <span>Étape {index + 1} sur {count}</span>
+        <button className="icon-button" disabled={disabled || index === 0} aria-label={`Monter l’étape ${title}`} onClick={() => onMove(index, index - 1)}><ArrowUp size={17} /></button>
+        <button className="icon-button" disabled={disabled || index === count - 1} aria-label={`Descendre l’étape ${title}`} onClick={() => onMove(index, index + 1)}><ArrowDown size={17} /></button>
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -160,11 +207,13 @@ export function Demo() {
   const [subjects, setSubjects] = useState<Subject[] | null>(null);
   const [today, setToday] = useState<Date | null>(null);
   const [selected, setSelected] = useState("");
-  const [tab, setTab] = useState<"agenda" | "rendus" | "matieres">("agenda");
+  const [tab, setTab] = useState<"agenda" | "rendus" | "profil" | "matieres">("agenda");
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editingStep, setEditingStep] = useState<string | null>(null);
+  const [sortingStep, setSortingStep] = useState(false);
   const [durationFormKey, setDurationFormKey] = useState(0);
   const [rescheduling, setRescheduling] = useState<{ assignmentId: string; stepId: string } | null>(null);
   const [stepError, setStepError] = useState("");
@@ -187,6 +236,11 @@ export function Demo() {
   const initializationStarted = useRef(false);
   const sessionIdRef = useRef<string | null>(null);
   const ownerIdRef = useRef<string | null>(null);
+  const sortSensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const prefersDark = useSyncExternalStore(subscribeToAppearance, systemIsDark, serverIsDark);
   const resolvedAppearance = theme.appearance === "automatique"
     ? (prefersDark ? "sombre" : "clair")
@@ -283,11 +337,10 @@ export function Demo() {
 
         if (result.data.isNew) {
           const sameOwner = selectedOwnerId === result.data.userId;
-          const canImportLocal = result.data.claimedGuestSession
-            || (sameOwner && (!result.data.userId || localBelongsToSession));
+          const canImportLocal = sameOwner && (!result.data.userId || localBelongsToSession);
           if (localReadError && canImportLocal) throw new Error("Local data needs recovery.");
           state = canImportLocal ? selectedLocalState : null;
-          state ??= { assignments: demoAssignments(current), subjects: [] };
+          state ??= { assignments: result.data.userId ? [] : demoAssignments(current), subjects: [] };
           if (!canImportLocal && selectedSyncId && selectedLocalState) {
             localStorage.setItem(PENDING_LOCAL_KEY, JSON.stringify({
               ...selectedLocalState,
@@ -310,7 +363,7 @@ export function Demo() {
           if (matchingBackup) localStorage.removeItem(PENDING_LOCAL_KEY);
         } else {
           if (!result.data.state) throw new Error("Database session has no state.");
-          if (selectedSyncId && (localBelongsToSession || result.data.claimedGuestSession) && selectedLocalState) {
+          if (selectedSyncId && localBelongsToSession && selectedLocalState) {
             state = selectedLocalState;
             const saveResponse = await fetch("/api/demo-state", {
               method: "PUT",
@@ -369,6 +422,13 @@ export function Demo() {
 
       setAssignments(state.assignments);
       setSubjects(state.subjects);
+      if (remoteUserId && !state.subjects.length) {
+        try {
+          setOnboardingOpen(localStorage.getItem(`${ONBOARDING_KEY}:${remoteUserId}`) !== "done");
+        } catch {
+          setStorageError("Impossible de lire les préférences de démarrage sur cet appareil.");
+        }
+      }
       setToday(current);
       setSelected(localDate(current));
     }
@@ -511,9 +571,13 @@ export function Demo() {
   }
 
   function reset() {
-    if (!window.confirm("Réinitialiser la démonstration ? Toutes tes modifications sur cet appareil et en base seront effacées.")) return;
+    const isAccount = ownerIdRef.current !== null;
+    const message = isAccount
+      ? "Effacer toutes les matières, tous les rendus et toutes les étapes de ce compte ? Cette action est irréversible."
+      : "Réinitialiser la démonstration ? Toutes tes modifications sur cet appareil et en base seront effacées.";
+    if (!window.confirm(message)) return;
     const now = new Date();
-    const resetAssignments = demoAssignments(now);
+    const resetAssignments = isAccount ? [] : demoAssignments(now);
     if (save(resetAssignments, subjectsForAssignments(resetAssignments))) {
       setToday(now);
       setSelected(localDate(now));
@@ -522,9 +586,18 @@ export function Demo() {
     }
   }
 
-  function saveSubject(event: React.FormEvent<HTMLFormElement>) {
+  function dismissOnboarding() {
+    try {
+      if (ownerIdRef.current) localStorage.setItem(`${ONBOARDING_KEY}:${ownerIdRef.current}`, "done");
+      setOnboardingOpen(false);
+    } catch {
+      setStorageError("Impossible d’enregistrer ton choix sur cet appareil. Réessaie.");
+    }
+  }
+
+  function saveSubject(event: React.FormEvent<HTMLFormElement>, creatingSubject = false): boolean {
     event.preventDefault();
-    if (!assignments || !subjects) return;
+    if (!assignments || !subjects) return false;
     const form = new FormData(event.currentTarget);
     const result = subjectSchema.safeParse({
       name: form.get("subjectName"),
@@ -533,17 +606,17 @@ export function Demo() {
     });
     if (!result.success) {
       setSubjectError(result.error.issues[0]?.message ?? "Vérifie les informations de la matière.");
-      return;
+      return false;
     }
 
-    const existing = editingSubject ? subjects.find((subject) => subject.name === editingSubject) : undefined;
+    const existing = !creatingSubject && editingSubject ? subjects.find((subject) => subject.name === editingSubject) : undefined;
     const duplicate = subjects.some((subject) =>
       subject.name.localeCompare(result.data.name, "fr", { sensitivity: "base" }) === 0
       && subject.name !== existing?.name,
     );
     if (duplicate) {
       setSubjectError("Une matière porte déjà ce nom.");
-      return;
+      return false;
     }
 
     const nextSubjects = existing
@@ -556,7 +629,10 @@ export function Demo() {
       setEditingSubject(null);
       setSubjectFormOpen(false);
       setSubjectError("");
+      if (onboardingOpen) dismissOnboarding();
+      return true;
     }
+    return false;
   }
 
   function toggleSubjectArchive(subject: Subject) {
@@ -624,6 +700,10 @@ export function Demo() {
   const suggestedStep = suggestedAssignment?.steps.find((step) => step.id === suggestion?.stepId);
   const suggestedTargetLoad = suggestion ? dayLoad(assignments, suggestion.date) : null;
   const selectedLoad = dayLoad(assignments, selected);
+  function reorderSteps(from: number, to: number) {
+    if (!assignments || !active || from < 0 || to < 0 || from >= active.steps.length || to >= active.steps.length || from === to) return;
+    save(assignments.map((item) => item.id === active.id ? { ...item, steps: arrayMove(item.steps, from, to) } : item));
+  }
 
   return (
     <div className="app-shell">
@@ -659,7 +739,7 @@ export function Demo() {
         <details className="demo-notice">
           <summary>{authUser ? `Connectée à ${authUser.name || authUser.email}` : "Démonstration sans compte"}</summary>
           <p>{authUser ? "Les données sont enregistrées avec ce compte." : "Données enregistrées pour ce navigateur, sans synchronisation entre appareils."}</p>
-          <button onClick={reset} className="reset-button"><RotateCcw size={14} /> Réinitialiser la démonstration</button>
+          <button onClick={reset} className="reset-button"><RotateCcw size={14} /> {authUser ? "Effacer mes données" : "Réinitialiser la démonstration"}</button>
         </details>
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
         {databaseError && <p className="error-banner" role="alert">{databaseError}</p>}
@@ -774,8 +854,18 @@ export function Demo() {
               ))}
             </div>
           </section>
+        ) : tab === "profil" ? (
+          <section className="subjects-section">
+            <h1>Mon <em>profil.</em></h1>
+            <p className="muted">{authUser ? authUser.name || authUser.email : "Démonstration sans compte"}</p>
+            <div className="profile-actions">
+              <button className="secondary-button" onClick={() => setTab("matieres")}><BookOpen size={18} /> Mes matières <ChevronRight size={18} /></button>
+              <button className="secondary-button" onClick={() => setThemeOpen(true)}><Palette size={18} /> Apparence</button>
+            </div>
+          </section>
         ) : (
           <section className="subjects-section">
+            <button className="text-button" onClick={() => setTab("profil")}><ArrowLeft size={16} /> Retour au profil</button>
             <div className="section-heading">
               <div>
                 <p className="eyebrow">ORGANISER TES RENDUS</p>
@@ -826,8 +916,22 @@ export function Demo() {
         <button className={tab === "agenda" ? "nav-active" : ""} onClick={() => setTab("agenda")} aria-current={tab === "agenda" ? "page" : undefined}><CalendarDays size={21} /><span>Agenda</span></button>
         <button className="add-button" onClick={() => { setFormError(""); setCreating(true); }} aria-label="Ajouter un rendu"><Plus size={27} /></button>
         <button className={tab === "rendus" ? "nav-active" : ""} onClick={() => setTab("rendus")} aria-current={tab === "rendus" ? "page" : undefined}><ClipboardList size={21} /><span>Rendus</span></button>
-        <button className={tab === "matieres" ? "nav-active" : ""} onClick={() => setTab("matieres")} aria-current={tab === "matieres" ? "page" : undefined}><BookOpen size={21} /><span>Matières</span></button>
+        <button className={tab === "profil" || tab === "matieres" ? "nav-active" : ""} onClick={() => setTab("profil")} aria-current={tab === "profil" || tab === "matieres" ? "page" : undefined}><UserRound size={21} /><span>Profil</span></button>
       </nav>
+
+      <Dialog.Root open={onboardingOpen} onOpenChange={(open) => { if (!open) dismissOnboarding(); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="overlay" />
+          <Dialog.Content className="sheet" onPointerDownOutside={(event) => event.preventDefault()}>
+            <div className="sheet-heading">
+              <Dialog.Title>Ajoute ta première matière</Dialog.Title>
+              <Dialog.Close className="icon-button" aria-label="Plus tard"><X size={20} /></Dialog.Close>
+            </div>
+            <Dialog.Description className="sheet-description">Un nom et une couleur pour commencer. Tu pourras gérer tes matières dans ton profil.</Dialog.Description>
+            <SubjectForm onSubmit={(event) => saveSubject(event, true)} onCancel={dismissOnboarding} cancelLabel="Plus tard" formError={subjectError} storageError={storageError} />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <Dialog.Root open={themeOpen} onOpenChange={setThemeOpen}>
         <Dialog.Portal>
@@ -906,7 +1010,7 @@ export function Demo() {
           <Dialog.Content className="sheet" onPointerDownOutside={(event) => event.preventDefault()}>
             <div className="sheet-heading"><div><p className="eyebrow">UN SUJET DE PLUS ?</p><Dialog.Title>Nouveau rendu</Dialog.Title></div><Dialog.Close className="icon-button" aria-label="Fermer"><X size={20} /></Dialog.Close></div>
             <Dialog.Description className="sheet-description">Garde les informations essentielles au même endroit. Tu pourras ajouter des étapes ensuite.</Dialog.Description>
-            <AssignmentForm subjects={subjects} onSubmit={(event) => saveAssignment(event)} formError={formError} storageError={storageError} />
+            <AssignmentForm subjects={subjects} onSubmit={(event) => saveAssignment(event)} formError={formError} storageError={storageError} onCreateSubject={(event) => saveSubject(event, true)} subjectError={subjectError} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
@@ -924,11 +1028,11 @@ export function Demo() {
       }}>
         <Dialog.Portal>
           <Dialog.Overlay className="overlay" />
-          {active && <Dialog.Content className="sheet">
+          {active && <Dialog.Content className="sheet" onEscapeKeyDown={(event) => { if (sortingStep) event.preventDefault(); }}>
             <div className="sheet-heading"><div><p className="eyebrow"><span className="subject-inline" style={subjectStyle(active.subject, subjects)}>{active.subject || "RENDU"}</span></p><Dialog.Title>{active.title}</Dialog.Title></div><Dialog.Close className="icon-button" aria-label="Fermer"><X size={20} /></Dialog.Close></div>
             <Dialog.Description className="sheet-description">À rendre le {deadlineLabel(active.deadline)} · {status(active)}</Dialog.Description>
             {editing ? (
-              <AssignmentForm assignment={active} subjects={subjects} onSubmit={(event) => saveAssignment(event, active)} formError={formError} storageError={storageError} onCancel={() => { setEditing(false); setFormError(""); }} />
+              <AssignmentForm assignment={active} subjects={subjects} onSubmit={(event) => saveAssignment(event, active)} formError={formError} storageError={storageError} onCancel={() => { setEditing(false); setFormError(""); }} onCreateSubject={(event) => saveSubject(event, true)} subjectError={subjectError} />
             ) : <>
             {deadlineWarning(active, today) && <p className="deadline-warning detail-warning">{deadlineWarning(active, today)}</p>}
             <div className="detail-actions">
@@ -942,10 +1046,31 @@ export function Demo() {
             {active.instructions && <div className="instructions"><strong>Consignes</strong><p>{active.instructions}</p></div>}
             {(active.documentUrl || active.submissionUrl) && <div className="links">{active.documentUrl && <a href={active.documentUrl} target="_blank" rel="noopener noreferrer">Ouvrir le sujet ↗</a>}{active.submissionUrl && <a href={active.submissionUrl} target="_blank" rel="noopener noreferrer">Ouvrir la plateforme de dépôt ↗</a>}</div>}
             <div className="detail-heading"><h3>Étapes de travail</h3><span>{active.steps.length ? status(active) : "Facultatives"}</span></div>
+            {active.steps.length > 1 && <p className="step-order-help">Déplace la poignée (appui long sur mobile) ou utilise les flèches. Les dates restent inchangées.</p>}
             {active.steps.length === 0 && <p className="empty-inline">Pas d’étapes pour le moment. Tu peux aussi terminer ce rendu directement.</p>}
+            <DndContext
+              sensors={sortSensors}
+              collisionDetection={closestCenter}
+              onDragStart={() => setSortingStep(true)}
+              onDragCancel={() => setSortingStep(false)}
+              onDragEnd={({ active: dragged, over }) => {
+                setSortingStep(false);
+                if (over) reorderSteps(active.steps.findIndex((step) => step.id === dragged.id), active.steps.findIndex((step) => step.id === over.id));
+              }}
+              accessibility={{
+                screenReaderInstructions: { draggable: "Appuie sur Espace pour saisir une étape, puis sur les flèches pour la déplacer. Espace pour déposer, Échap pour annuler. Les dates restent inchangées." },
+                announcements: {
+                  onDragStart: ({ active: dragged }) => `Étape ${active.steps.find((step) => step.id === dragged.id)?.title} saisie.`,
+                  onDragOver: ({ over }) => over ? `Position ${active.steps.findIndex((step) => step.id === over.id) + 1} sur ${active.steps.length}.` : undefined,
+                  onDragEnd: () => "Déplacement terminé. Les dates restent inchangées.",
+                  onDragCancel: () => "Déplacement annulé.",
+                },
+              }}
+            >
+            <SortableContext items={active.steps.map((step) => step.id)} strategy={verticalListSortingStrategy}>
             <div className="detail-steps">
-              {active.steps.map((step) => (
-                <div className="detail-step" key={step.id}>
+              {active.steps.map((step, index) => (
+                <SortableStep key={step.id} id={step.id} title={step.title} index={index} count={active.steps.length} disabled={editingStep !== null} onMove={reorderSteps}>
                   {editingStep === step.id ? (
                     <form className="step-edit" onSubmit={(event) => {
                       event.preventDefault();
@@ -983,9 +1108,11 @@ export function Demo() {
                   <label className="date-field">Planifier ou reporter <input type="date" value={step.date} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, date: event.target.value } : s) }))} /></label>
                   <p className="step-duration">{step.durationMinutes ? formatDuration(step.durationMinutes) : "Sans durée estimée"}</p>
                   </>}
-                </div>
+                </SortableStep>
               ))}
             </div>
+            </SortableContext>
+            </DndContext>
             <form className="add-step" onSubmit={(event) => {
               event.preventDefault();
               const form = event.currentTarget;

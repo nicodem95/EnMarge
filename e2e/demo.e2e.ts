@@ -1,5 +1,29 @@
 import { expect, test } from "@playwright/test";
 
+test("crée une matière depuis un rendu sans perdre la saisie", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  await expect(page.locator(".bottom-nav").getByRole("button", { name: "Profil", exact: true })).toBeVisible();
+  await expect(page.locator(".bottom-nav").getByRole("button", { name: "Matières", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Titre du rendu").fill("Dossier avec une nouvelle matière");
+  await dialog.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
+  await dialog.getByRole("button", { name: "Créer une matière", exact: true }).click();
+  await dialog.getByLabel("Nom de la matière").fill("Histoire du cinéma");
+  await dialog.getByLabel("Couleur de la matière").fill("#315b8a");
+  await dialog.getByRole("button", { name: "Créer la matière", exact: true }).click();
+  await expect(dialog.getByLabel("Matière", { exact: false }).first()).toHaveValue("Histoire du cinéma");
+  await expect(dialog.getByLabel("Titre du rendu")).toHaveValue("Dossier avec une nouvelle matière");
+  await dialog.getByRole("button", { name: "Créer le rendu" }).click();
+  await expect(dialog.getByText("Histoire du cinéma", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Fermer" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+  await expect(page.getByText("Histoire du cinéma", { exact: true })).toBeVisible();
+});
+
 test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Ajouter un rendu" })).toBeVisible({ timeout: 15_000 });
@@ -35,7 +59,8 @@ test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", asy
 test("crée une matière avec sa couleur, la sélectionne dans un rendu et peut l’archiver", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
   await page.getByRole("button", { name: "Ajouter", exact: true }).click();
   await page.getByLabel("Nom de la matière").fill("Philosophie");
   await page.getByLabel("Couleur de la matière").fill("#a35b28");
@@ -51,13 +76,15 @@ test("crée une matière avec sa couleur, la sélectionne dans un rendu et peut 
   await expect(detail.getByText("Philosophie", { exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "Fermer" }).click();
 
-  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
   await page.locator(".subject-card").filter({ hasText: "Philosophie" }).getByRole("button", { name: "Archiver" }).click();
   await page.getByRole("button", { name: "Ajouter un rendu" }).click();
   await expect(page.getByLabel("Matière").locator("option", { hasText: "Philosophie" })).toHaveCount(0);
 
   await page.reload();
-  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
   await expect(page.getByText("Archivée", { exact: true })).toBeVisible();
 });
 
@@ -70,7 +97,8 @@ test("rétablit en base une modification locale après une sauvegarde hors ligne
     else await route.continue();
   });
 
-  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
   await page.getByRole("button", { name: "Ajouter", exact: true }).click();
   await page.getByLabel("Nom de la matière").fill("Synchronisation différée");
   await page.getByRole("button", { name: "Créer la matière" }).click();
@@ -78,10 +106,12 @@ test("rétablit en base une modification locale après une sauvegarde hors ligne
 
   await page.unroute("**/api/demo-state");
   await page.reload();
-  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
   await expect(page.getByText("Synchronisation différée", { exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
   await expect(page.getByText("Synchronisation différée", { exact: true })).toBeVisible();
 });
 

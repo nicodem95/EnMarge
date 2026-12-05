@@ -56,7 +56,7 @@ export async function getOrCreateDemoSession(token: string | undefined) {
   return { ...created, token: nextToken, claimedGuestSession: false };
 }
 
-export async function getOrCreateUserDemoSession(userId: string, token?: string) {
+export async function getOrCreateUserDemoSession(userId: string) {
   const db = getDatabase();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + demoSessionMaxAge * 1000);
@@ -75,29 +75,6 @@ export async function getOrCreateUserDemoSession(userId: string, token?: string)
         expiresAt,
       }).where(eq(demoSessions.id, existing.id));
       return { ...existing, claimedGuestSession: false };
-    }
-
-    if (token && /^[A-Za-z0-9_-]{43}$/.test(token)) {
-      const [anonymous] = await tx.select({
-        id: demoSessions.id,
-        initialized: demoSessions.initialized,
-      }).from(demoSessions).where(and(
-        eq(demoSessions.tokenHash, hashToken(token)),
-        isNull(demoSessions.userId),
-        gt(demoSessions.expiresAt, now),
-      )).for("update").limit(1);
-
-      if (anonymous) {
-        await tx.update(demoSessions).set({
-          userId,
-          updatedAt: now,
-          expiresAt,
-        }).where(and(
-          eq(demoSessions.id, anonymous.id),
-          isNull(demoSessions.userId),
-        ));
-        return { ...anonymous, claimedGuestSession: true };
-      }
     }
 
     const [created] = await tx.insert(demoSessions).values({
