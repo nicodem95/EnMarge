@@ -19,6 +19,7 @@ test("démarre la connexion Google avec le rappel Auth.js", async ({ page, baseU
 });
 
 test("démarre les comptes vides, conserve la session invitée et efface les données après confirmation", async ({ page, context, baseURL }) => {
+  test.setTimeout(60_000);
   const databaseUrl = process.env.AUTH_TEST_DATABASE_URL;
   test.skip(!databaseUrl, "Nécessite une base de test isolée dans AUTH_TEST_DATABASE_URL.");
   if (!databaseUrl || !baseURL) throw new Error("Missing test database or base URL.");

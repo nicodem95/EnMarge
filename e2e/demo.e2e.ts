@@ -25,6 +25,7 @@ test("crée une matière depuis un rendu sans perdre la saisie", async ({ page }
 });
 
 test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Ajouter un rendu" })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Ajouter un rendu" }).click();
@@ -37,9 +38,14 @@ test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", asy
   const detail = page.getByRole("dialog");
   await expect(detail.getByText("Pas d’étapes pour le moment.")).toBeVisible();
   await expect(detail.getByRole("link", { name: "Ouvrir le sujet" })).toHaveAttribute("href", "https://example.com/sujet");
+  await expect(detail.getByRole("button", { name: "Ajouter l’étape" })).toHaveText("Ajouter l’étape");
   await detail.getByLabel("Nouvelle étape").fill("Relire le dossier");
   await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+  await expect(detail.getByLabel("Nouvelle étape")).toHaveValue("");
   await detail.getByLabel("Planifier ou reporter").fill("2027-01-15");
+  await detail.getByLabel("Nouvelle étape").fill("Vérifier les références");
+  await detail.getByLabel("Nouvelle étape").press("Enter");
+  await expect(detail.getByRole("checkbox", { name: "Vérifier les références", exact: true })).toBeVisible();
   await detail.getByLabel("Travail terminé").check();
   await expect(detail.getByLabel("Dépôt effectué")).not.toBeChecked();
   await detail.getByRole("button", { name: "Fermer" }).click();
@@ -50,7 +56,8 @@ test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", asy
   await page.getByRole("button", { name: /Dossier personnel/ }).click();
   await expect(detail.getByLabel("Travail terminé")).toBeChecked();
   await expect(detail.getByLabel("Dépôt effectué")).not.toBeChecked();
-  await expect(detail.getByLabel("Planifier ou reporter")).toHaveValue("2027-01-15");
+  await expect(detail.getByLabel("Planifier ou reporter").first()).toHaveValue("2027-01-15");
+  await expect(detail.getByRole("checkbox", { name: "Vérifier les références", exact: true })).toBeVisible();
   await detail.getByLabel("Dépôt effectué").check();
   await detail.getByRole("button", { name: "Fermer" }).click();
   await expect(page.getByRole("button", { name: /Dossier personnel/ })).toContainText("Rendu");
@@ -88,14 +95,11 @@ test("crée une matière avec sa couleur, la sélectionne dans un rendu et peut 
   await expect(page.getByText("Archivée", { exact: true })).toBeVisible();
 });
 
-test("rétablit en base une modification locale après une sauvegarde hors ligne", async ({ page }) => {
+test("rétablit en base une modification locale après une sauvegarde hors ligne", async ({ page, context }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Ajouter un rendu" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("alert").filter({ hasText: "Connexion à la base impossible" })).toHaveCount(0);
-  await page.route("**/api/demo-state", async (route) => {
-    if (route.request().method() === "PUT") await route.abort();
-    else await route.continue();
-  });
+  await context.setOffline(true);
 
   await page.getByRole("button", { name: "Profil", exact: true }).click();
   await page.getByRole("button", { name: "Mes matières", exact: true }).click();
@@ -104,7 +108,7 @@ test("rétablit en base une modification locale après une sauvegarde hors ligne
   await page.getByRole("button", { name: "Créer la matière" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Enregistrement en base impossible" })).toBeVisible();
 
-  await page.unroute("**/api/demo-state");
+  await context.setOffline(false);
   await page.reload();
   await page.getByRole("button", { name: "Profil", exact: true }).click();
   await page.getByRole("button", { name: "Mes matières", exact: true }).click();

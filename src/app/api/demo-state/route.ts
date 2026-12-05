@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/server";
+import { isSameOrigin } from "@/lib/request-origin";
 import { demoStateSchema } from "@/lib/demo";
 import { getDemoSession, getOrCreateDemoSession, getOrCreateUserDemoSession, loadDemoState, saveDemoState, demoSessionMaxAge } from "@/lib/db/demo-state";
 
@@ -70,20 +71,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const origin = request.headers.get("origin");
-  const forwardedHost = request.headers.get("x-forwarded-host");
-  const host = forwardedHost?.split(",")[0]?.trim() || request.headers.get("host");
-  const forwardedProtocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const protocol = forwardedProtocol || new URL(request.url).protocol.slice(0, -1);
-  let sameOrigin = false;
-  if (origin && host) {
-    try {
-      sameOrigin = new URL(origin).origin === `${protocol}://${host}`;
-    } catch {
-      sameOrigin = false;
-    }
-  }
-  if (!sameOrigin) {
+  if (!isSameOrigin(request)) {
     return NextResponse.json(
       { error: "Origine de requête invalide." },
       { status: 403, headers: { "Cache-Control": "no-store" } },

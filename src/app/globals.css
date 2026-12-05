@@ -268,7 +268,21 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--cherry);
 .date-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-left: 30px; font-size: 11px; color: var(--muted); }
 .date-field input { width: auto; max-width: 165px; }
 .add-step { display: grid; gap: 10px; margin: 16px 0; }
-.add-step-entry { display: flex; gap: 6px; }
+.add-step-entry { display: grid; gap: 7px; font-size: 12px; font-weight: 700; }
+.pwa-profile { display: grid; gap: 24px; margin-top: 28px; }
+.pwa-panel { padding: 20px; border-left: 3px solid var(--accent-text); background: var(--surface); }
+.pwa-panel h2 { font: 400 32px "Instrument Serif", Georgia, serif; margin-bottom: 12px; }
+.pwa-panel h3 { margin-top: 24px; font-size: 16px; }
+.pwa-panel p, .pwa-panel li { font-size: 13px; line-height: 1.7; }
+.pwa-panel p { margin: 10px 0; }
+.pwa-panel ol { padding-left: 22px; }
+.pwa-panel .primary-button { width: 100%; padding: 12px; margin-top: 16px; }
+.pwa-update { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; background: var(--subtle); }
+.reminder-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.reminder-list li + li { border-top: 1px solid var(--line); }
+.reminder-list button { display: grid; gap: 4px; width: 100%; min-height: 44px; padding: 12px 0; border: 0; background: transparent; text-align: left; color: var(--ink); }
+.reminder-list strong { overflow-wrap: anywhere; }
+.reminder-list span { color: var(--muted); font-size: 12px; }
 .duration-fields { display: flex; flex-wrap: wrap; gap: 10px; }
 .duration-fields label { flex: 1 1 150px; display: grid; gap: 6px; font-size: 12px; font-weight: 700; }
 .step-duration { margin: 5px 0 0 30px; color: var(--muted); font-size: 11px; }

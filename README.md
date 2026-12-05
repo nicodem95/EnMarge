@@ -8,7 +8,7 @@ L'interface adopte une direction de carnet éditorial : rose porcelaine, sélect
 
 Cette première version propose une semaine et plusieurs rendus fictifs, sans emploi du temps obligatoire. Il est possible de créer et colorer des matières, puis de les sélectionner lors de la création d'un rendu ; les matières peuvent aussi être modifiées ou archivées. Il est possible de conserver des consignes et des liens, ajouter et planifier des étapes, puis distinguer travail terminé et dépôt déclaré. Le bouton « Personnaliser » propose un aperçu de l'agenda, des ambiances prédéfinies, deux couleurs au choix et un mode clair, sombre ou automatique. Le mode automatique suit les réglages de l'appareil, y compris sa programmation éventuelle ; l'application ne définit pas ses propres horaires. Les couleurs choisies sont adaptées pour préserver la lisibilité.
 
-Les rendus et leurs étapes peuvent être modifiés ou supprimés après confirmation. Chaque étape peut recevoir une durée estimée facultative (15, 30, 45, 60 minutes ou une durée personnalisée). L'agenda affiche le temps restant et signale les étapes sans estimation ; cocher une étape actualise la charge. Une étape peut être déplacée directement depuis le jour affiché.
+Les rendus et leurs étapes peuvent être modifiés ou supprimés après confirmation. Dans la fiche, saisir une « Nouvelle étape », puis valider avec « Ajouter l’étape » ou la touche Entrée. Chaque étape peut recevoir une durée estimée facultative (15, 30, 45, 60 minutes ou une durée personnalisée). L'agenda affiche le temps restant et signale les étapes sans estimation ; cocher une étape actualise la charge. Une étape peut être déplacée directement depuis le jour affiché.
 
 Pour une journée d'au moins une heure de travail estimé, l'agenda peut proposer de déplacer une étape vers un autre jour de la semaine afin de réduire l'écart de charge. La proposition exclut les jours passés ou postérieurs au rendu et respecte l'ordre des étapes datées. Elle n'est affichée que si les charges des deux jours sont entièrement estimées ; elle indique les totaux avant et après et nécessite une confirmation. Elle ne tient pas compte des disponibilités personnelles.
 
@@ -18,13 +18,44 @@ Sur iPhone, pour que l'apparence change le soir, activer « Automatique » dans 
 
 Les matières, rendus et étapes sont enregistrés dans Neon. La démonstration fonctionne sans compte avec une session anonyme de navigateur. Un nouveau compte Google commence vide et permet de retrouver ses propres données sur ses appareils : les données de la session invitée ne sont pas importées, et restent accessibles dans ce navigateur après déconnexion. Les comptes existants ne sont pas modifiés automatiquement. L'action « Effacer mes données », sous le nom du compte, permet de supprimer ses matières, rendus et étapes après confirmation. Une copie locale permet de garder les modifications si la base est temporairement inaccessible ; les changements non synchronisés d'une autre session restent conservés sur l'appareil. Le thème reste enregistré localement. Ne pas utiliser cette démonstration pour des données importantes ou confidentielles.
 
-Les autres vues et fonctionnalités du cahier des charges, ainsi que l'installation PWA et les notifications, restent à réaliser. Il ne s'agit pas encore de la version complète.
+L'installation PWA et les rappels de dépôt sont implémentés. Les autres fonctionnalités du cahier des charges restent à réaliser ; il ne s'agit pas encore de la version complète. La validation sur un véritable iPhone reste à effectuer.
 
 La navigation propose Agenda, ajout rapide, Rendus et Profil. Les matières et leurs couleurs se gèrent dans Profil > Mes matières. À l'ouverture d'un compte sans matière, une fenêtre propose d'en créer une ; « Plus tard » conserve ce choix sur cet appareil pour ce compte. Il reste possible de créer une matière depuis le formulaire d'un rendu, sans perdre sa saisie. Les matières restent facultatives.
 
 Dans un rendu, l'ordre des étapes peut être modifié avec une poignée de glisser-déposer (appui long sur mobile) ou les boutons Monter/Descendre. Au clavier, utiliser Espace sur la poignée, les flèches puis Espace pour déposer, ou Échap pour annuler. L'ordre est sauvegardé ; les dates, durées et cases cochées restent inchangées. La réorganisation ne replanifie pas automatiquement le travail.
 
 Le réordonnancement à la souris, au clavier et avec les boutons est testé sur Chromium et WebKit, ainsi que sa persistance. Le geste tactile est simulé sur Chromium ; la construction d'événements Touch n'est pas prise en charge par WebKit Playwright dans cet environnement. L'appui long, le défilement pendant le déplacement et l'annulation restent à vérifier sur un véritable iPhone.
+
+## Installation sur iPhone et rappels
+
+Dans Safari, ouvrir En Marge, toucher **Partager > Ajouter à l'écran d'accueil**, activer **Ouvrir comme app web** si proposé, puis **Ajouter**. L'icône framboise est dédiée à En Marge, avec une Apple Touch Icon de 180 px et des icônes PWA de 192 et 512 px. Le guide se trouve dans Profil et disparaît lorsque le carnet est ouvert en mode installé.
+
+Sur iOS 16.4 ou supérieur, ouvrir le carnet depuis cette icône, se connecter à Google, puis choisir **Profil > Activer les rappels sur cet appareil**. La permission n'est demandée qu'après cet appui. En cas de refus, le centre de rappels reste disponible ; la réactivation se fait dans les réglages de notifications de l'iPhone. L'activation et la désactivation sont propres à chaque appareil. Les abonnements expirés sont renouvelés lorsque le navigateur le permet, ou réactivables depuis Profil.
+
+Le résumé quotidien concerne les rendus non déposés du jour et du lendemain, même lorsque le travail est marqué terminé. Aucun envoi n'a lieu sans échéance correspondante. Le traitement serveur s'exécute à 08:00 UTC, soit le matin entre 9 h et 11 h environ à Paris/Bruxelles selon la saison et le délai de Vercel Hobby. Il ne garantit ni une heure précise ni un rappel 24 h ou 2 h avant chaque rendu. Un rendu ajouté après le traitement ne déclenche pas de notification immédiate. Les titres ne figurent pas dans le push ; toucher la notification ouvre le premier rendu concerné si celui-ci appartient toujours à la session actuelle.
+
+Les abonnements sont associés au compte et à sa session Auth.js : une déconnexion ou l'expiration de la session arrête les envois de cet appareil. Le serveur supprime les abonnements signalés expirés par le fournisseur (404/410). Une réservation unique par appareil et par jour empêche les doubles envois concurrents. Les résultats incertains, notamment après un timeout, ne sont pas renvoyés automatiquement pour éviter un doublon ; les erreurs sont signalées dans les logs et par une réponse 503 du traitement.
+
+Le service worker ne met pas en cache les pages privées ni les réponses d'API. Une interruption pendant l'utilisation conserve le mécanisme de copie locale existant ; un lancement sans connexion affiche une page explicite de reprise, pas une copie de l'espace d'un autre compte. Une nouvelle version est proposée sans rechargement automatique ; l'application demande de terminer les saisies avant de confirmer la mise à jour.
+
+Après la migration Drizzle, configurer ces variables sur le serveur, sans publier leurs valeurs :
+
+```dotenv
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=<clé publique VAPID>
+VAPID_PRIVATE_KEY=<clé privée VAPID, exclusivement côté serveur>
+VAPID_SUBJECT=https://<domaine de l'application>
+CRON_SECRET=<secret aléatoire pour le traitement planifié>
+```
+
+Générer une paire VAPID avec `web-push.generateVAPIDKeys()` et la conserver : une rotation exige de réabonner les appareils. Le traitement déclaré dans `vercel.json` est compatible avec l'offre Hobby vérifiée ; il s'active sur le déploiement de production. L'endpoint `/api/cron/reminders` exige `Authorization: Bearer <CRON_SECRET>`. Ne pas exposer le secret dans une URL ou côté client.
+
+### Validation PWA
+
+Les tests automatisés couvrent les icônes et le manifest, l'installation simulée, la disparition du guide, la reprise hors connexion, les destinations de notifications, l'activation/désactivation simulée, le refus volontaire, l'isolation entre comptes et les envois concurrents/expirés/incertains sur une branche Neon isolée. Le transport Web Push est simulé dans les tests serveur ; il ne constitue pas une réception sur appareil réel.
+
+Vérifications de cette livraison : lint, typage et build réussis ; 21 tests unitaires/serveur et 53 scénarios Chromium/WebKit validés après corrections ciblées. Un scénario tactile WebKit reste ignoré pour la limite de construction d'événements Touch déjà documentée. Le Profil est inspecté à 390 px et sur ordinateur, sans débordement horizontal.
+
+Validation iPhone réelle : **bloquée, aucun appareil de test accessible**. Il reste à relever le modèle, la version d'iOS et la date, puis vérifier dans Safari et dans la PWA installée : installation et icône, connexion et relancement, safe areas et orientations, clavier/formulaires, appui long/report, mode sombre, reprise après veille, perte de connexion et mise à jour avec une saisie ouverte. Pour les notifications, vérifier accord/refus, réception app fermée et iPhone verrouillé, puis ouverture du bon rendu. Les notifications dans Safari non installé sont non applicables sur iPhone ; aucune validation réelle n'est revendiquée.
 
 ## Développement
 
@@ -76,3 +107,5 @@ npm.cmd run test:e2e
 Les tests WebKit simulés ne remplacent pas la validation des parcours sur un véritable iPhone, dans Safari et en PWA installée.
 
 Les tests de connexion simulée nécessitent une base Neon **isolée** : définir `AUTH_TEST_DATABASE_URL` et `DATABASE_URL` avec son URL, ainsi que des valeurs de test pour `AUTH_SECRET`, `AUTH_GOOGLE_ID` et `AUTH_GOOGLE_SECRET`. Ils ne réalisent pas de connexion réelle auprès de Google.
+
+Les tests serveur de rappels utilisent également cette base isolée, avec `DATABASE_URL` strictement égale à `AUTH_TEST_DATABASE_URL`. Sans cette configuration, ils sont ignorés. Les tests navigateur d'abonnement nécessitent les variables VAPID et `CRON_SECRET` ; utiliser une paire VAPID de test, jamais des abonnements d'utilisatrices réelles.

@@ -10,6 +10,7 @@ import { signIn, signOut as authSignOut } from "next-auth/react";
 import { z } from "zod";
 import { addDays, assignmentSchema, assignmentsSchema, dayLoad, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, formatDuration, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, suggestMove, type Assignment, type DemoState, type Subject } from "@/lib/demo";
 import { customThemeTokens, defaultTheme, palettes, themeSchema, THEME_STORAGE_KEY, type Theme } from "@/lib/theme";
+import { PwaProfile, PwaSupport } from "@/components/pwa";
 
 const STORAGE_KEY = "en-marge-demo-v2";
 const LEGACY_STORAGE_KEY = "en-marge-demo-v1";
@@ -17,7 +18,7 @@ const PENDING_LOCAL_KEY = "en-marge-demo-pending-local";
 const ONBOARDING_KEY = "en-marge-first-subject";
 const DARK_SCHEME = "(prefers-color-scheme: dark)";
 const authSessionSchema = z.object({
-  user: z.object({ name: z.string().nullish(), email: z.string().nullish() }).optional(),
+  user: z.object({ id: z.string(), name: z.string().nullish(), email: z.string().nullish() }).optional(),
 }).nullable();
 
 async function loadAuthSession() {
@@ -224,7 +225,7 @@ export function Demo() {
   const [storageError, setStorageError] = useState("");
   const [databaseError, setDatabaseError] = useState("");
   const [authError, setAuthError] = useState("");
-  const [authUser, setAuthUser] = useState<{ name: string; email: string } | null>(null);
+  const [authUser, setAuthUser] = useState<{ id: string; name: string; email: string } | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authBusy, setAuthBusy] = useState(false);
   const [formError, setFormError] = useState("");
@@ -254,7 +255,7 @@ export function Demo() {
       .then((data) => {
         if (active) {
           setAuthUser(data?.user
-            ? { name: data.user.name ?? "", email: data.user.email ?? "" }
+            ? { id: data.user.id, name: data.user.name ?? "", email: data.user.email ?? "" }
             : null);
           setAuthError("");
         }
@@ -424,6 +425,10 @@ export function Demo() {
 
       setAssignments(state.assignments);
       setSubjects(state.subjects);
+      const requestedAssignment = new URL(window.location.href).searchParams.get("rendu");
+      if (requestedAssignment && remoteSessionId && state.assignments.some((item) => item.id === requestedAssignment)) {
+        setActiveId(requestedAssignment);
+      }
       if (remoteUserId && !state.subjects.length) {
         try {
           setOnboardingOpen(localStorage.getItem(`${ONBOARDING_KEY}:${remoteUserId}`) !== "done");
@@ -446,6 +451,19 @@ export function Demo() {
       window.removeEventListener("focus", refresh);
     };
   }, []);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const openReminder = (event: MessageEvent) => {
+      if (event.data?.type === "OPEN_REMINDER" && typeof event.data.assignmentId === "string"
+        && (authUser?.id ?? null) === ownerIdRef.current
+        && assignments?.some((item) => item.id === event.data.assignmentId)) {
+        setActiveId(event.data.assignmentId);
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", openReminder);
+    return () => navigator.serviceWorker.removeEventListener("message", openReminder);
+  }, [assignments, authUser]);
 
   useEffect(() => {
     try {
@@ -746,6 +764,7 @@ export function Demo() {
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
         {databaseError && <p className="error-banner" role="alert">{databaseError}</p>}
         {authError && <p className="error-banner" role="alert">{authError}</p>}
+        <PwaSupport />
 
         {tab === "agenda" ? (
           <>
@@ -869,6 +888,7 @@ export function Demo() {
               <button className="secondary-button" onClick={() => setTab("matieres")}><BookOpen size={18} /> Mes matières <ChevronRight size={18} /></button>
               <button className="secondary-button" onClick={() => setThemeOpen(true)}><Palette size={18} /> Apparence</button>
             </div>
+            <PwaProfile userId={authUser?.id ?? null} assignments={assignments} onOpen={setActiveId} />
           </section>
         ) : (
           <section className="subjects-section">
@@ -1142,13 +1162,13 @@ export function Demo() {
                 setStepError("");
               }
             }}>
-              <div className="add-step-entry">
-                <label className="sr-only" htmlFor="new-step">Nouvelle étape</label>
-                <input id="new-step" name="step" required maxLength={200} placeholder="Ajouter une étape" />
-                <button type="submit" className="icon-button" aria-label="Ajouter l’étape"><Plus size={20} /></button>
-              </div>
+              <label className="add-step-entry" htmlFor="new-step">
+                Nouvelle étape
+                <input id="new-step" name="step" required maxLength={200} placeholder="Ex. Relire et déposer" />
+              </label>
               <DurationFields key={durationFormKey} />
               {stepError && !editingStep && <p className="form-error" role="alert">{stepError}</p>}
+              <button type="submit" className="primary-button">Ajouter l’étape</button>
             </form>
             {active.steps.some((step) => !step.done && !step.date) && !active.finished && !active.submittedAt && (
               <div className="planning-assist">
