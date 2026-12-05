@@ -30,9 +30,76 @@ export const assignmentSchema = z.object({
   steps: z.array(stepSchema),
 });
 
+export const subjectSchema = z.object({
+  name: z.string().trim().min(1, "Ajoute un nom de matière.").max(100),
+  color: z.string().regex(/^#[\da-fA-F]{6}$/, "Choisis une couleur valide."),
+  archived: z.boolean(),
+});
+
+export const subjectsSchema = z.array(subjectSchema).superRefine((subjects, context) => {
+  const names = new Set<string>();
+  subjects.forEach((subject, index) => {
+    const normalized = subject.name.toLocaleLowerCase("fr");
+    if (names.has(normalized)) {
+      context.addIssue({
+        code: "custom",
+        message: "Chaque matière doit avoir un nom unique.",
+        path: [index, "name"],
+      });
+    }
+    names.add(normalized);
+  });
+});
+
 export const assignmentsSchema = z.array(assignmentSchema);
+export const demoStateSchema = z.object({
+  assignments: assignmentsSchema,
+  subjects: subjectsSchema,
+});
+export const demoSessionResponseSchema = z.object({
+  state: demoStateSchema.nullable(),
+  isNew: z.boolean(),
+  sessionId: z.string().uuid(),
+  userId: z.string().nullable(),
+  claimedGuestSession: z.boolean(),
+});
 export type Assignment = z.infer<typeof assignmentSchema>;
+export type DemoState = z.infer<typeof demoStateSchema>;
+export type Subject = z.infer<typeof subjectSchema>;
 export type Step = z.infer<typeof stepSchema>;
+
+const subjectColors = ["#8c3158", "#315b8a", "#3f765a", "#9c5c20", "#69438d"];
+
+export function subjectsForAssignments(assignments: Assignment[]): Subject[] {
+  const names = [...new Set(assignments.map((assignment) => assignment.subject.trim()).filter(Boolean))];
+  return names.map((name, index) => ({
+    name,
+    color: subjectColors[index % subjectColors.length],
+    archived: false,
+  }));
+}
+
+export function mergeAssignmentSubjects(subjects: Subject[], assignments: Assignment[]): Subject[] {
+  const merged = [...subjects];
+  const known = new Set(subjects.map((subject) => subject.name.toLocaleLowerCase("fr")));
+  for (const subject of subjectsForAssignments(assignments)) {
+    const normalized = subject.name.toLocaleLowerCase("fr");
+    if (!known.has(normalized)) {
+      merged.push({ ...subject, color: subjectColors[merged.length % subjectColors.length] });
+      known.add(normalized);
+    }
+  }
+  return merged;
+}
+
+export function subjectTextColor(color: string): "#000000" | "#ffffff" {
+  const channels = [1, 3, 5].map((index) => {
+    const value = Number.parseInt(color.slice(index, index + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  return luminance > 0.179 ? "#000000" : "#ffffff";
+}
 
 export function localDate(date: Date): string {
   const y = date.getFullYear();

@@ -1,0 +1,241 @@
+import { createHash, randomBytes } from "node:crypto";
+import { and, asc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { demoStateSchema, type Assignment, type Subject } from "@/lib/demo";
+import { getDatabase } from "./index";
+import { assignmentSteps, assignments, demoSessions, subjects } from "./schema";
+
+export const demoSessionMaxAge = 60 * 60 * 24 * 90;
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function getOrCreateDemoSession(token: string | undefined) {
+  const db = getDatabase();
+  const now = new Date();
+
+  if (token && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+    const tokenHash = hashToken(token);
+    const [existing] = await db.select({
+      id: demoSessions.id,
+      initialized: demoSessions.initialized,
+    }).from(demoSessions).where(and(
+      eq(demoSessions.tokenHash, tokenHash),
+      isNull(demoSessions.userId),
+      gt(demoSessions.expiresAt, now),
+    )).limit(1);
+
+    if (existing) {
+      await db.update(demoSessions).set({
+        updatedAt: now,
+        expiresAt: new Date(now.getTime() + demoSessionMaxAge * 1000),
+      }).where(eq(demoSessions.id, existing.id));
+      return { ...existing, id: existing.id, token, claimedGuestSession: false };
+    }
+
+    await db.delete(demoSessions).where(and(
+      eq(demoSessions.tokenHash, tokenHash),
+      isNull(demoSessions.userId),
+    ));
+  }
+
+  await db.delete(demoSessions).where(and(
+    lt(demoSessions.expiresAt, now),
+    isNull(demoSessions.userId),
+  ));
+
+  const nextToken = randomBytes(32).toString("base64url");
+  const [created] = await db.insert(demoSessions).values({
+    tokenHash: hashToken(nextToken),
+    expiresAt: new Date(now.getTime() + demoSessionMaxAge * 1000),
+  }).returning({
+    id: demoSessions.id,
+    initialized: demoSessions.initialized,
+  });
+
+  return { ...created, token: nextToken, claimedGuestSession: false };
+}
+
+export async function getOrCreateUserDemoSession(userId: string, token?: string) {
+  const db = getDatabase();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + demoSessionMaxAge * 1000);
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${userId}))`);
+
+    const [existing] = await tx.select({
+      id: demoSessions.id,
+      initialized: demoSessions.initialized,
+    }).from(demoSessions).where(eq(demoSessions.userId, userId)).for("update").limit(1);
+
+    if (existing) {
+      await tx.update(demoSessions).set({
+        updatedAt: now,
+        expiresAt,
+      }).where(eq(demoSessions.id, existing.id));
+      return { ...existing, claimedGuestSession: false };
+    }
+
+    if (token && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+      const [anonymous] = await tx.select({
+        id: demoSessions.id,
+        initialized: demoSessions.initialized,
+      }).from(demoSessions).where(and(
+        eq(demoSessions.tokenHash, hashToken(token)),
+        isNull(demoSessions.userId),
+        gt(demoSessions.expiresAt, now),
+      )).for("update").limit(1);
+
+      if (anonymous) {
+        await tx.update(demoSessions).set({
+          userId,
+          updatedAt: now,
+          expiresAt,
+        }).where(and(
+          eq(demoSessions.id, anonymous.id),
+          isNull(demoSessions.userId),
+        ));
+        return { ...anonymous, claimedGuestSession: true };
+      }
+    }
+
+    const [created] = await tx.insert(demoSessions).values({
+      tokenHash: hashToken(randomBytes(32).toString("base64url")),
+      userId,
+      expiresAt,
+    }).returning({
+      id: demoSessions.id,
+      initialized: demoSessions.initialized,
+    });
+
+    return { ...created, claimedGuestSession: false };
+  });
+}
+
+export async function getDemoSession(token: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  const db = getDatabase();
+  const now = new Date();
+  const [session] = await db.select({
+    id: demoSessions.id,
+  }).from(demoSessions).where(and(
+    eq(demoSessions.tokenHash, hashToken(token)),
+    isNull(demoSessions.userId),
+    gt(demoSessions.expiresAt, now),
+  )).limit(1);
+  return session ?? null;
+}
+
+export async function loadDemoState(sessionId: string) {
+  const db = getDatabase();
+  const [subjectRows, assignmentRows, stepRows] = await Promise.all([
+    db.select().from(subjects).where(eq(subjects.demoSessionId, sessionId)).orderBy(asc(subjects.name)),
+    db.select().from(assignments).where(eq(assignments.demoSessionId, sessionId)).orderBy(asc(assignments.deadline)),
+    db.select().from(assignmentSteps).where(eq(assignmentSteps.demoSessionId, sessionId))
+      .orderBy(asc(assignmentSteps.position)),
+  ]);
+  const namesBySubjectId = new Map(subjectRows.map((subject) => [subject.id, subject.name]));
+  const stepsByAssignmentId = new Map<string, Assignment["steps"]>();
+
+  for (const step of stepRows) {
+    const steps = stepsByAssignmentId.get(step.assignmentId) ?? [];
+    steps.push({ id: step.id, title: step.title, date: step.date, done: step.done });
+    stepsByAssignmentId.set(step.assignmentId, steps);
+  }
+
+  return {
+    subjects: subjectRows.map((subject): Subject => ({
+      name: subject.name,
+      color: subject.color,
+      archived: subject.archived,
+    })),
+    assignments: assignmentRows.map((assignment): Assignment => ({
+      id: assignment.id,
+      title: assignment.title,
+      subject: assignment.subjectId ? namesBySubjectId.get(assignment.subjectId) ?? "" : "",
+      instructions: assignment.instructions,
+      documentUrl: assignment.documentUrl,
+      submissionUrl: assignment.submissionUrl,
+      deadline: assignment.deadline,
+      finished: assignment.finished,
+      submittedAt: assignment.submittedAt,
+      steps: stepsByAssignmentId.get(assignment.id) ?? [],
+    })),
+  };
+}
+
+export async function saveDemoState(sessionId: string, input: unknown, userId: string | null): Promise<boolean> {
+  const parsed = demoStateSchema.safeParse(input);
+  if (!parsed.success) return false;
+
+  const db = getDatabase();
+  const now = new Date();
+
+  return db.transaction(async (tx) => {
+    const [session] = await tx.select({ id: demoSessions.id }).from(demoSessions).where(and(
+      eq(demoSessions.id, sessionId),
+      userId ? eq(demoSessions.userId, userId) : isNull(demoSessions.userId),
+      gt(demoSessions.expiresAt, now),
+    )).for("update").limit(1);
+    if (!session) return false;
+
+    const declaredSubjects = new Set(
+      parsed.data.subjects.map((subject) => subject.name.toLocaleLowerCase("fr")),
+    );
+    if (parsed.data.assignments.some((assignment) => (
+      assignment.subject && !declaredSubjects.has(assignment.subject.toLocaleLowerCase("fr"))
+    ))) {
+      throw new Error("An assignment references an undeclared subject.");
+    }
+
+    await tx.delete(assignments).where(eq(assignments.demoSessionId, sessionId));
+    await tx.delete(subjects).where(eq(subjects.demoSessionId, sessionId));
+
+    const subjectRows = parsed.data.subjects.length
+      ? await tx.insert(subjects).values(parsed.data.subjects.map((subject) => ({
+        demoSessionId: sessionId,
+        name: subject.name,
+        color: subject.color,
+        archived: subject.archived,
+      }))).returning({ id: subjects.id, name: subjects.name })
+      : [];
+    const subjectIds = new Map(subjectRows.map((subject) => [
+      subject.name.toLocaleLowerCase("fr"),
+      subject.id,
+    ]));
+    const assignmentValues = parsed.data.assignments.map((assignment) => ({
+      id: assignment.id,
+      demoSessionId: sessionId,
+      subjectId: assignment.subject ? subjectIds.get(assignment.subject.toLocaleLowerCase("fr")) ?? null : null,
+      title: assignment.title,
+      instructions: assignment.instructions,
+      documentUrl: assignment.documentUrl,
+      submissionUrl: assignment.submissionUrl,
+      deadline: assignment.deadline,
+      finished: assignment.finished,
+      submittedAt: assignment.submittedAt,
+    }));
+
+    if (assignmentValues.length) {
+      await tx.insert(assignments).values(assignmentValues);
+      const stepValues = parsed.data.assignments.flatMap((assignment) => assignment.steps.map((step, position) => ({
+        id: step.id,
+        demoSessionId: sessionId,
+        assignmentId: assignment.id,
+        title: step.title,
+        date: step.date,
+        done: step.done,
+        position,
+      })));
+      if (stepValues.length) await tx.insert(assignmentSteps).values(stepValues);
+    }
+
+    await tx.update(demoSessions).set({
+      initialized: true,
+      updatedAt: now,
+      expiresAt: new Date(now.getTime() + demoSessionMaxAge * 1000),
+    }).where(eq(demoSessions.id, sessionId));
+    return true;
+  });
+}

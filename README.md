@@ -2,17 +2,17 @@
 
 Organise tes semaines. Vis le reste.
 
-## Premier jalon : démonstration locale
+## Premier jalon : démonstration connectée
 
-Cette première version propose une semaine et plusieurs rendus fictifs, sans emploi du temps obligatoire. Il est possible de créer un rendu, conserver des consignes et des liens, ajouter et planifier des étapes, puis distinguer travail terminé et dépôt déclaré. Le bouton « Personnaliser » propose un aperçu de l'agenda, des ambiances prédéfinies, deux couleurs au choix et un mode clair, sombre ou automatique. Le mode automatique suit les réglages de l'appareil, y compris sa programmation éventuelle ; l'application ne définit pas ses propres horaires. Les couleurs choisies sont adaptées pour préserver la lisibilité.
+Cette première version propose une semaine et plusieurs rendus fictifs, sans emploi du temps obligatoire. Il est possible de créer et colorer des matières, puis de les sélectionner lors de la création d'un rendu ; les matières peuvent aussi être modifiées ou archivées. Il est possible de conserver des consignes et des liens, ajouter et planifier des étapes, puis distinguer travail terminé et dépôt déclaré. Le bouton « Personnaliser » propose un aperçu de l'agenda, des ambiances prédéfinies, deux couleurs au choix et un mode clair, sombre ou automatique. Le mode automatique suit les réglages de l'appareil, y compris sa programmation éventuelle ; l'application ne définit pas ses propres horaires. Les couleurs choisies sont adaptées pour préserver la lisibilité.
 
 Les rendus et leurs étapes peuvent être modifiés ou supprimés après confirmation. Les échéances non déposées sont signalées à partir de 72 heures avant la date limite ou lorsqu'elle est dépassée. Le nombre d'étapes restantes apparaît pour chaque jour de la semaine et une étape peut être reportée directement depuis l'agenda. Une répartition facultative propose des dates pour les étapes non terminées et non planifiées : de la date actuelle jusqu'à la veille de l'échéance, ou le jour même si elle est aujourd'hui. Les dates existantes restent inchangées ; la proposition doit être vérifiée et confirmée, car elle ne tient pas compte des disponibilités ni des autres tâches.
 
 Sur iPhone, pour que l'apparence change le soir, activer « Automatique » dans Réglages > Luminosité et affichage, puis choisir les horaires souhaités.
 
-Les données et les préférences graphiques sont enregistrées **uniquement dans le stockage de ce navigateur**, sans compte ni synchronisation. Elles peuvent disparaître si les données du navigateur sont effacées ; ne pas y conserver de données importantes ou confidentielles. La réinitialisation efface les modifications des rendus après confirmation, sans modifier le thème.
+Les matières, rendus et étapes sont enregistrés dans Neon. La démonstration fonctionne sans compte avec une session anonyme de navigateur ; la connexion Google permet ensuite de retrouver les données du compte sur ses appareils. Lors du premier rattachement, la session anonyme en cours est associée au compte si celui-ci n'a pas déjà de données ; les données déjà présentes dans un compte ne sont pas remplacées et les changements locaux non synchronisés sont conservés sur l'appareil. Une copie locale permet de garder les modifications si la base est temporairement inaccessible. Le thème reste enregistré localement. Ne pas utiliser cette démonstration pour des données importantes ou confidentielles.
 
-Les comptes, Neon, la synchronisation, les autres vues et fonctionnalités du cahier des charges, ainsi que l'installation PWA et les notifications, restent à réaliser. Il ne s'agit pas encore de la version complète.
+Les autres vues et fonctionnalités du cahier des charges, ainsi que l'installation PWA et les notifications, restent à réaliser. Il ne s'agit pas encore de la version complète.
 
 ## Développement
 
@@ -24,6 +24,24 @@ npm.cmd run dev
 ```
 
 Ouvrir `http://localhost:3000`. Sous Windows, `npm.cmd` évite la restriction d'exécution de `npm.ps1`.
+
+## Connexion Google et configuration
+
+L'authentification utilise Auth.js et son adaptateur Drizzle, comme Mon Élan. Pour le développement, créer `.env.local` avec les variables suivantes :
+
+```dotenv
+DATABASE_URL=<URL Neon avec pooler pour l'application>
+DATABASE_URL_UNPOOLED=<URL Neon directe pour les migrations>
+AUTH_SECRET=<secret aléatoire de session Auth.js>
+AUTH_GOOGLE_ID=<identifiant du client OAuth Google>
+AUTH_GOOGLE_SECRET=<secret du client OAuth Google>
+```
+
+Dans Google Cloud, créer un client OAuth de type **Application Web** et ajouter `http://localhost:3000/api/auth/callback/google` aux URI de redirection autorisées. Ajouter également `https://<domaine-vercel>/api/auth/callback/google` pour l'adresse de production. Si l'application Google est en mode test, ajouter les comptes autorisés comme utilisateurs test.
+
+Générer un secret aléatoire propre à En Marge (par exemple avec `npx.cmd auth secret`) et conserver les secrets hors du dépôt. Dans Vercel, renseigner `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GOOGLE_ID` et `AUTH_GOOGLE_SECRET` dans les variables d'environnement du projet, puis redéployer. Les identifiants Google ne sont pas à configurer dans Neon Auth.
+
+Après avoir configuré les variables locales, redémarrer le serveur de développement. Les migrations utilisent `DATABASE_URL_UNPOOLED` ; appliquer les migrations avec `npm.cmd run db:migrate`.
 
 ## Vérifications
 
@@ -44,3 +62,5 @@ npm.cmd run test:e2e
 ```
 
 Les tests WebKit simulés ne remplacent pas la validation des parcours sur un véritable iPhone, dans Safari et en PWA installée.
+
+Les tests de connexion simulée nécessitent une base Neon **isolée** : définir `AUTH_TEST_DATABASE_URL` et `DATABASE_URL` avec son URL, ainsi que des valeurs de test pour `AUTH_SECRET`, `AUTH_GOOGLE_ID` et `AUTH_GOOGLE_SECRET`. Ils ne réalisent pas de connexion réelle auprès de Google.

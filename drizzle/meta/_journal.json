@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796475319790,
+      "tag": "0000_legal_spitfire",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796477673545,
+      "tag": "0001_tense_enchantress",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796487970029,
+      "tag": "0002_swift_inhumans",
+      "breakpoints": true
+    }
+  ]
+}

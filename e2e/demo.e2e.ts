@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Démonstration locale")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ajouter un rendu" })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Ajouter un rendu" }).click();
   await page.getByLabel("Titre du rendu").fill("Dossier personnel");
   await page.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
@@ -30,6 +30,59 @@ test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", asy
   await detail.getByLabel("Dépôt effectué").check();
   await detail.getByRole("button", { name: "Fermer" }).click();
   await expect(page.getByRole("button", { name: /Dossier personnel/ })).toContainText("Rendu");
+});
+
+test("crée une matière avec sa couleur, la sélectionne dans un rendu et peut l’archiver", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await page.getByLabel("Nom de la matière").fill("Philosophie");
+  await page.getByLabel("Couleur de la matière").fill("#a35b28");
+  await page.getByRole("button", { name: "Créer la matière" }).click();
+  await expect(page.getByText("Philosophie", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await page.getByLabel("Titre du rendu").fill("Dissertation de philosophie");
+  await page.getByLabel("Matière").selectOption("Philosophie");
+  await page.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
+  await page.getByRole("button", { name: "Créer le rendu" }).click();
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByText("Philosophie", { exact: true })).toBeVisible();
+  await detail.getByRole("button", { name: "Fermer" }).click();
+
+  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.locator(".subject-card").filter({ hasText: "Philosophie" }).getByRole("button", { name: "Archiver" }).click();
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await expect(page.getByLabel("Matière").locator("option", { hasText: "Philosophie" })).toHaveCount(0);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await expect(page.getByText("Archivée", { exact: true })).toBeVisible();
+});
+
+test("rétablit en base une modification locale après une sauvegarde hors ligne", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Ajouter un rendu" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("alert").filter({ hasText: "Connexion à la base impossible" })).toHaveCount(0);
+  await page.route("**/api/demo-state", async (route) => {
+    if (route.request().method() === "PUT") await route.abort();
+    else await route.continue();
+  });
+
+  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await page.getByLabel("Nom de la matière").fill("Synchronisation différée");
+  await page.getByRole("button", { name: "Créer la matière" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Enregistrement en base impossible" })).toBeVisible();
+
+  await page.unroute("**/api/demo-state");
+  await page.reload();
+  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await expect(page.getByText("Synchronisation différée", { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Matières", exact: true }).click();
+  await expect(page.getByText("Synchronisation différée", { exact: true })).toBeVisible();
 });
 
 test("coche une étape dans la semaine et permet de la reporter", async ({ page }) => {

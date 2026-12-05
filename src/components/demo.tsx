@@ -1,13 +1,46 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, ClipboardList, Palette, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { addDays, assignmentSchema, assignmentsSchema, deadlineWarning, demoAssignments, localDate, mondayOf, proposeStepDates, type Assignment } from "@/lib/demo";
+import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, LogOut, Palette, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { signIn, signOut as authSignOut } from "next-auth/react";
+import { z } from "zod";
+import { addDays, assignmentSchema, assignmentsSchema, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, subjectSchema, subjectTextColor, subjectsForAssignments, type Assignment, type DemoState, type Subject } from "@/lib/demo";
 import { customThemeTokens, defaultTheme, palettes, themeSchema, THEME_STORAGE_KEY, type Theme } from "@/lib/theme";
 
-const STORAGE_KEY = "en-marge-demo-v1";
+const STORAGE_KEY = "en-marge-demo-v2";
+const LEGACY_STORAGE_KEY = "en-marge-demo-v1";
+const PENDING_LOCAL_KEY = "en-marge-demo-pending-local";
 const DARK_SCHEME = "(prefers-color-scheme: dark)";
+const authSessionSchema = z.object({
+  user: z.object({ name: z.string().nullish(), email: z.string().nullish() }).optional(),
+}).nullable();
+
+async function loadAuthSession() {
+  const response = await fetch("/api/auth/session", { cache: "no-store" });
+  if (!response.ok) throw new Error("Session request failed.");
+  return authSessionSchema.parse(await response.json());
+}
+
+type LocalDemoSnapshot = {
+  state: DemoState;
+  syncId: string | null;
+  sessionId: string | null;
+  ownerId: string | null;
+};
+
+function parseLocalDemoSnapshot(value: string | null): LocalDemoSnapshot | null {
+  if (value === null) return null;
+  const parsed: unknown = JSON.parse(value);
+  const state = demoStateSchema.parse(parsed);
+  const metadata = parsed as { syncId?: unknown; sessionId?: unknown; ownerId?: unknown };
+  return {
+    state,
+    syncId: typeof metadata.syncId === "string" ? metadata.syncId : null,
+    sessionId: typeof metadata.sessionId === "string" ? metadata.sessionId : null,
+    ownerId: typeof metadata.ownerId === "string" ? metadata.ownerId : null,
+  };
+}
 
 function subscribeToAppearance(onChange: () => void) {
   const query = window.matchMedia(DARK_SCHEME);
@@ -32,6 +65,11 @@ function deadlineLabel(value: string): string {
   return `${dateLabel(value, { day: "numeric", month: "short" })} · ${value.slice(11).replace(":", "h")}`;
 }
 
+function subjectStyle(name: string, subjects: Subject[]): React.CSSProperties | undefined {
+  const subject = subjects.find((item) => item.name === name);
+  return subject ? { backgroundColor: subject.color, color: subjectTextColor(subject.color) } : undefined;
+}
+
 function status(assignment: Assignment): string {
   if (assignment.submittedAt) return "Rendu";
   if (assignment.finished) return "Terminé · à déposer";
@@ -39,8 +77,9 @@ function status(assignment: Assignment): string {
   return `${assignment.steps.filter((step) => step.done).length}/${assignment.steps.length} étapes`;
 }
 
-function AssignmentForm({ assignment, onSubmit, formError, storageError, onCancel }: {
+function AssignmentForm({ assignment, subjects, onSubmit, formError, storageError, onCancel }: {
   assignment?: Assignment;
+  subjects: Subject[];
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   formError: string;
   storageError: string;
@@ -49,7 +88,14 @@ function AssignmentForm({ assignment, onSubmit, formError, storageError, onCance
   return (
     <form className="form" onSubmit={onSubmit}>
       <label>Titre du rendu <input name="title" required maxLength={200} placeholder="Ex. Dissertation sur le roman" defaultValue={assignment?.title} /></label>
-      <label>Matière <span>facultatif</span><input name="subject" maxLength={100} placeholder="Ex. Littérature moderne" defaultValue={assignment?.subject} /></label>
+      <label>Matière <span>facultatif</span>
+        <select name="subject" defaultValue={assignment?.subject ?? ""}>
+          <option value="">Sans matière</option>
+          {subjects.filter((subject) => !subject.archived || subject.name === assignment?.subject).map((subject) => (
+            <option key={subject.name} value={subject.name}>{subject.name}{subject.archived ? " · archivée" : ""}</option>
+          ))}
+        </select>
+      </label>
       <label>Date et heure limites <input name="deadline" type="datetime-local" required defaultValue={assignment?.deadline} /></label>
       <label>Consignes <span>facultatif</span><textarea name="instructions" rows={3} placeholder="Les indications de l’enseignant·e" defaultValue={assignment?.instructions} /></label>
       <label>Lien vers le sujet <span>facultatif</span><input name="documentUrl" type="url" placeholder="https://" defaultValue={assignment?.documentUrl} /></label>
@@ -62,11 +108,33 @@ function AssignmentForm({ assignment, onSubmit, formError, storageError, onCance
   );
 }
 
+function SubjectForm({ subject, onSubmit, onCancel, formError, storageError }: {
+  subject?: Subject;
+  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  onCancel: () => void;
+  formError: string;
+  storageError: string;
+}) {
+  return (
+    <form className="form subject-form" onSubmit={onSubmit}>
+      <label>Nom de la matière<input name="subjectName" required maxLength={100} placeholder="Ex. Histoire" defaultValue={subject?.name} /></label>
+      <label className="subject-color-field">Couleur de la matière<input name="subjectColor" type="color" aria-label="Couleur de la matière" defaultValue={subject?.color ?? "#8c3158"} /></label>
+      {formError && <p className="form-error" role="alert">{formError}</p>}
+      {storageError && <p className="form-error" role="alert">{storageError}</p>}
+      <div className="subject-form-actions">
+        <button className="primary-button" type="submit">{subject ? "Enregistrer la matière" : "Créer la matière"} <ArrowRight size={17} /></button>
+        <button className="secondary-button" type="button" onClick={onCancel}>Annuler</button>
+      </div>
+    </form>
+  );
+}
+
 export function Demo() {
   const [assignments, setAssignments] = useState<Assignment[] | null>(null);
+  const [subjects, setSubjects] = useState<Subject[] | null>(null);
   const [today, setToday] = useState<Date | null>(null);
   const [selected, setSelected] = useState("");
-  const [tab, setTab] = useState<"agenda" | "rendus">("agenda");
+  const [tab, setTab] = useState<"agenda" | "rendus" | "matieres">("agenda");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -76,28 +144,208 @@ export function Demo() {
   const [proposal, setProposal] = useState<ReturnType<typeof proposeStepDates> | null>(null);
   const [proposalError, setProposalError] = useState("");
   const [storageError, setStorageError] = useState("");
+  const [databaseError, setDatabaseError] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authUser, setAuthUser] = useState<{ name: string; email: string } | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authBusy, setAuthBusy] = useState(false);
   const [formError, setFormError] = useState("");
+  const [subjectError, setSubjectError] = useState("");
+  const [subjectFormOpen, setSubjectFormOpen] = useState(false);
+  const [editingSubject, setEditingSubject] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(defaultTheme);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeError, setThemeError] = useState("");
+  const databaseWriteQueue = useRef<Promise<void>>(Promise.resolve());
+  const initializationStarted = useRef(false);
+  const sessionIdRef = useRef<string | null>(null);
+  const ownerIdRef = useRef<string | null>(null);
   const prefersDark = useSyncExternalStore(subscribeToAppearance, systemIsDark, serverIsDark);
   const resolvedAppearance = theme.appearance === "automatique"
     ? (prefersDark ? "sombre" : "clair")
     : theme.appearance;
 
   useEffect(() => {
-    try {
+    let active = true;
+    loadAuthSession()
+      .then((data) => {
+        if (active) {
+          setAuthUser(data?.user
+            ? { name: data.user.name ?? "", email: data.user.email ?? "" }
+            : null);
+          setAuthError("");
+        }
+      })
+      .catch(() => {
+        if (active) setAuthError("Impossible de vérifier la connexion. Réessaie dans un instant.");
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initializationStarted.current) return;
+    initializationStarted.current = true;
+
+    async function initialize() {
       const current = new Date();
-      const stored = localStorage.getItem(STORAGE_KEY);
-      const parsed = stored === null ? demoAssignments(current) : assignmentsSchema.parse(JSON.parse(stored));
-      // Initialisation depuis le stockage du navigateur, indisponible au rendu serveur.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAssignments(parsed);
+      let localState: DemoState | null = null;
+      let localSessionId: string | null = null;
+      let localOwnerId: string | null = null;
+      let pendingSyncId: string | null = null;
+      let pendingBackup: LocalDemoSnapshot | null = null;
+      let localReadError = "";
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        const legacyStored = stored === null ? localStorage.getItem(LEGACY_STORAGE_KEY) : null;
+        const snapshot = parseLocalDemoSnapshot(stored);
+        if (snapshot) {
+          localState = snapshot.state;
+          localSessionId = snapshot.sessionId;
+          localOwnerId = snapshot.ownerId;
+          pendingSyncId = snapshot.syncId;
+        } else {
+          const parsedAssignments = legacyStored === null
+            ? demoAssignments(current)
+            : assignmentsSchema.parse(JSON.parse(legacyStored));
+          const parsedSubjects = subjectsForAssignments(parsedAssignments);
+          localState = {
+            assignments: parsedAssignments,
+            subjects: mergeAssignmentSubjects(parsedSubjects, parsedAssignments),
+          };
+        }
+      } catch {
+        localReadError = "Impossible de lire la copie locale. Les données existantes n’ont pas été remplacées.";
+      }
+      try {
+        pendingBackup = parseLocalDemoSnapshot(localStorage.getItem(PENDING_LOCAL_KEY));
+      } catch {
+        if (!localReadError) localReadError = "Impossible de lire une sauvegarde locale en attente.";
+      }
+      if (!localState && pendingBackup) {
+        localState = pendingBackup.state;
+        localSessionId = pendingBackup.sessionId;
+        localOwnerId = pendingBackup.ownerId;
+        pendingSyncId = pendingBackup.syncId;
+      }
+
+      let state: DemoState | null = null;
+      let remoteError = "";
+      let syncWarning = "";
+      let remoteSessionId: string | null = null;
+      let remoteUserId: string | null = null;
+      try {
+        const response = await fetch("/api/demo-state", { cache: "no-store" });
+        if (!response.ok) throw new Error("Database request failed.");
+        const result = demoSessionResponseSchema.safeParse(await response.json());
+        if (!result.success) throw new Error("Invalid database response.");
+        remoteSessionId = result.data.sessionId;
+        remoteUserId = result.data.userId;
+        sessionIdRef.current = remoteSessionId;
+
+        const matchingBackup = pendingBackup?.sessionId === remoteSessionId ? pendingBackup : null;
+        const selectedLocalState = matchingBackup?.state ?? localState;
+        const selectedSyncId = matchingBackup?.syncId ?? pendingSyncId;
+        const selectedSessionId = matchingBackup?.sessionId ?? localSessionId;
+        const selectedOwnerId = matchingBackup?.ownerId ?? localOwnerId;
+        const localBelongsToSession = selectedSessionId === remoteSessionId;
+
+        if (result.data.isNew) {
+          const sameOwner = selectedOwnerId === result.data.userId;
+          const canImportLocal = result.data.claimedGuestSession
+            || (sameOwner && (!result.data.userId || localBelongsToSession));
+          if (localReadError && canImportLocal) throw new Error("Local data needs recovery.");
+          state = canImportLocal ? selectedLocalState : null;
+          state ??= { assignments: demoAssignments(current), subjects: [] };
+          if (!canImportLocal && selectedSyncId && selectedLocalState) {
+            localStorage.setItem(PENDING_LOCAL_KEY, JSON.stringify({
+              ...selectedLocalState,
+              syncId: selectedSyncId,
+              sessionId: selectedSessionId,
+              ownerId: selectedOwnerId,
+            }));
+            syncWarning = "Des modifications hors ligne d’une autre session ont été conservées sur cet appareil, sans être importées dans ce compte.";
+          }
+          if (!state.subjects.length) {
+            state.subjects = subjectsForAssignments(state.assignments);
+          }
+          const saveResponse = await fetch("/api/demo-state", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(state),
+          });
+          if (!saveResponse.ok) throw new Error("Database initialization failed.");
+          pendingSyncId = null;
+          if (matchingBackup) localStorage.removeItem(PENDING_LOCAL_KEY);
+        } else {
+          if (!result.data.state) throw new Error("Database session has no state.");
+          if (selectedSyncId && (localBelongsToSession || result.data.claimedGuestSession) && selectedLocalState) {
+            state = selectedLocalState;
+            const saveResponse = await fetch("/api/demo-state", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(state),
+            });
+            if (!saveResponse.ok) throw new Error("Database synchronization failed.");
+            pendingSyncId = null;
+            if (matchingBackup) localStorage.removeItem(PENDING_LOCAL_KEY);
+          } else {
+            state = result.data.state;
+            pendingSyncId = null;
+            if (selectedSyncId && selectedLocalState) {
+              localStorage.setItem(PENDING_LOCAL_KEY, JSON.stringify({
+                ...selectedLocalState,
+                syncId: selectedSyncId,
+                sessionId: selectedSessionId,
+                ownerId: selectedOwnerId,
+              }));
+              syncWarning = "Des modifications hors ligne d’une autre session ont été conservées sur cet appareil, sans être importées dans ce compte.";
+            }
+          }
+        }
+      } catch {
+        remoteError = "Connexion à la base impossible. Les modifications restent sur cet appareil et ne sont pas synchronisées.";
+      }
+
+      if (!state && !localState && localReadError) {
+        setStorageError(localReadError);
+        setDatabaseError(remoteError);
+        return;
+      }
+      if (!state) {
+        state = localState ?? pendingBackup?.state ?? { assignments: demoAssignments(current), subjects: [] };
+        if (!state.subjects.length) state.subjects = subjectsForAssignments(state.assignments);
+      }
+      if (!remoteSessionId) {
+        sessionIdRef.current = localSessionId ?? pendingBackup?.sessionId ?? null;
+        ownerIdRef.current = localOwnerId ?? pendingBackup?.ownerId ?? null;
+      } else {
+        ownerIdRef.current = remoteUserId;
+      }
+      setDatabaseError(remoteError || syncWarning);
+
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          ...state,
+          ...(pendingSyncId ? { syncId: pendingSyncId } : {}),
+          ...((remoteSessionId ?? localSessionId) ? { sessionId: remoteSessionId ?? localSessionId } : {}),
+          ownerId: ownerIdRef.current,
+        }));
+        setStorageError("");
+      } catch {
+        setStorageError(localReadError || "Impossible d’enregistrer la copie locale de tes données.");
+      }
+
+      setAssignments(state.assignments);
+      setSubjects(state.subjects);
       setToday(current);
       setSelected(localDate(current));
-    } catch {
-      setStorageError("Impossible de lire la démonstration locale. Tes données n’ont pas été remplacées.");
     }
+    void initialize();
   }, []);
 
   useEffect(() => {
@@ -144,17 +392,90 @@ export function Demo() {
     }
   }
 
-  function save(next: Assignment[]): boolean {
+  function save(next: Assignment[], nextSubjects: Subject[] = subjects ?? []): boolean {
+    const state = { assignments: next, subjects: nextSubjects };
+    const syncId = crypto.randomUUID();
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      setAssignments(next);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        ...state,
+        syncId,
+        sessionId: sessionIdRef.current,
+        ownerId: ownerIdRef.current,
+      }));
+      setAssignments(state.assignments);
+      setSubjects(state.subjects);
       setStorageError("");
-      setProposal(null);
-      setProposalError("");
-      return true;
     } catch {
       setStorageError("Enregistrement impossible sur cet appareil. La modification n’a pas été appliquée.");
       return false;
+    }
+
+    databaseWriteQueue.current = databaseWriteQueue.current
+      .catch(() => undefined)
+      .then(async () => {
+        const response = await fetch("/api/demo-state", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assignments: next, subjects: nextSubjects }),
+        });
+        if (!response.ok) throw new Error("Database save failed.");
+        try {
+          const stored = localStorage.getItem(STORAGE_KEY);
+          if (stored && JSON.parse(stored).syncId === syncId) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+              ...state,
+              sessionId: sessionIdRef.current,
+              ownerId: ownerIdRef.current,
+            }));
+          }
+          const backup = parseLocalDemoSnapshot(localStorage.getItem(PENDING_LOCAL_KEY));
+          if (backup?.sessionId === sessionIdRef.current && backup.ownerId === ownerIdRef.current) {
+            localStorage.removeItem(PENDING_LOCAL_KEY);
+          }
+        } catch {
+          setStorageError("Les données sont enregistrées en base, mais la copie locale n’a pas pu être actualisée.");
+        }
+        setDatabaseError("");
+      })
+      .catch(() => {
+        setDatabaseError("Enregistrement en base impossible. La copie locale est conservée, mais pas synchronisée.");
+      });
+
+    setProposal(null);
+    setProposalError("");
+    return true;
+  }
+
+  async function signInWithGoogle() {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      await databaseWriteQueue.current;
+      const result = await signIn("google", { redirect: false, redirectTo: window.location.origin });
+      if (!result || !result.ok || result.error || !result.url) {
+        setAuthError("La connexion Google n’a pas pu démarrer. Vérifie la configuration et réessaie.");
+        return;
+      }
+      window.location.assign(result.url);
+    } catch {
+      setAuthError("La connexion Google n’a pas pu démarrer. Réessaie.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signOut() {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      await databaseWriteQueue.current;
+      await authSignOut({ redirect: false });
+      if ((await loadAuthSession())?.user) throw new Error("Sign-out failed.");
+      window.location.reload();
+    } catch {
+      setAuthError("La déconnexion n’a pas abouti. Réessaie.");
+    } finally {
+      setAuthBusy(false);
     }
   }
 
@@ -163,12 +484,61 @@ export function Demo() {
   }
 
   function reset() {
-    if (!window.confirm("Réinitialiser la démonstration ? Toutes tes modifications locales seront effacées.")) return;
+    if (!window.confirm("Réinitialiser la démonstration ? Toutes tes modifications sur cet appareil et en base seront effacées.")) return;
     const now = new Date();
-    if (save(demoAssignments(now))) {
+    const resetAssignments = demoAssignments(now);
+    if (save(resetAssignments, subjectsForAssignments(resetAssignments))) {
       setToday(now);
       setSelected(localDate(now));
       setActiveId(null);
+      setTab("agenda");
+    }
+  }
+
+  function saveSubject(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!assignments || !subjects) return;
+    const form = new FormData(event.currentTarget);
+    const result = subjectSchema.safeParse({
+      name: form.get("subjectName"),
+      color: form.get("subjectColor"),
+      archived: false,
+    });
+    if (!result.success) {
+      setSubjectError(result.error.issues[0]?.message ?? "Vérifie les informations de la matière.");
+      return;
+    }
+
+    const existing = editingSubject ? subjects.find((subject) => subject.name === editingSubject) : undefined;
+    const duplicate = subjects.some((subject) =>
+      subject.name.localeCompare(result.data.name, "fr", { sensitivity: "base" }) === 0
+      && subject.name !== existing?.name,
+    );
+    if (duplicate) {
+      setSubjectError("Une matière porte déjà ce nom.");
+      return;
+    }
+
+    const nextSubjects = existing
+      ? subjects.map((subject) => subject.name === existing.name ? { ...result.data, archived: existing.archived } : subject)
+      : [...subjects, result.data];
+    const nextAssignments = existing && existing.name !== result.data.name
+      ? assignments.map((assignment) => assignment.subject === existing.name ? { ...assignment, subject: result.data.name } : assignment)
+      : assignments;
+    if (save(nextAssignments, nextSubjects)) {
+      setEditingSubject(null);
+      setSubjectFormOpen(false);
+      setSubjectError("");
+    }
+  }
+
+  function toggleSubjectArchive(subject: Subject) {
+    if (!assignments || !subjects) return;
+    const nextSubjects = subjects.map((item) => item.name === subject.name ? { ...item, archived: !item.archived } : item);
+    if (save(assignments, nextSubjects)) {
+      setEditingSubject(null);
+      setSubjectFormOpen(false);
+      setSubjectError("");
     }
   }
 
@@ -204,11 +574,11 @@ export function Demo() {
     }
   }
 
-  if (!assignments || !today) {
+  if (!assignments || !subjects || !today) {
     return (
       <main className="loading">
         <p className="wordmark">en marge<span>.</span></p>
-        <p>{storageError || "Ouverture de la démonstration…"}</p>
+        <p>{storageError || databaseError || authError || "Ouverture de la démonstration…"}</p>
         {storageError && <button className="text-button" onClick={reset}>Réinitialiser la démonstration</button>}
       </main>
     );
@@ -232,16 +602,39 @@ export function Demo() {
         </div>
         <div className="header-actions">
           <span className="demo-pill">Démo</span>
-          <button className="theme-trigger" onClick={() => setThemeOpen(true)}><Palette size={18} /><span>Personnaliser</span></button>
+          {authUser ? (
+            <button
+              className="auth-button"
+              onClick={signOut}
+              disabled={authBusy}
+              aria-label={`Se déconnecter de ${authUser.name || authUser.email}`}
+            >
+              <LogOut size={16} /><span>Déconnexion</span>
+            </button>
+          ) : (
+            <button
+              className="auth-button"
+              onClick={signInWithGoogle}
+              disabled={authLoading || authBusy}
+              aria-label="Se connecter avec Google"
+            >
+              <span className="google-mark" aria-hidden="true">G</span><span>Google</span>
+            </button>
+          )}
+          <button className="theme-trigger" onClick={() => setThemeOpen(true)} aria-label="Personnaliser"><Palette size={18} /><span>Personnaliser</span></button>
         </div>
       </header>
 
       <main className="main-content">
         <div className="demo-notice">
-          <span>Démonstration locale</span> · Données fictives, enregistrées uniquement sur cet appareil. Pas de compte ni de synchronisation.
+          {authUser
+            ? <><span>Connectée à {authUser.name || authUser.email}</span> · Les données sont enregistrées avec ce compte.</>
+            : <><span>Démonstration sans compte</span> · Données enregistrées dans la base pour cette session de navigateur. Pas de synchronisation entre appareils.</>}
           <button onClick={reset} className="reset-button"><RotateCcw size={14} /> Réinitialiser</button>
         </div>
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
+        {databaseError && <p className="error-banner" role="alert">{databaseError}</p>}
+        {authError && <p className="error-banner" role="alert">{authError}</p>}
 
         {tab === "agenda" ? (
           <>
@@ -298,7 +691,7 @@ export function Demo() {
                         <button className={`check-button ${step.done ? "checked" : ""}`} aria-label={`${step.done ? "Marquer à faire" : "Terminer"} : ${step.title}`} onClick={() => updateAssignment(assignment.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: !s.done } : s) }))}>{step.done && <Check size={15} />}</button>
                         <button className="step-main" onClick={() => setActiveId(assignment.id)}>
                           <span className={step.done ? "completed" : ""}>{step.title}</span>
-                          <small>{assignment.subject || "Rendu"} · {assignment.title}</small>
+                          <small><span className="subject-inline" style={subjectStyle(assignment.subject, subjects)}>{assignment.subject || "Rendu"}</span> · {assignment.title}</small>
                         </button>
                         <button className="icon-button" aria-label={`Ouvrir ${assignment.title}`} onClick={() => setActiveId(assignment.id)}><ChevronRight size={18} /></button>
                         </div>
@@ -328,14 +721,14 @@ export function Demo() {
                 {upcoming.length === 0 ? <p className="empty-inline">Aucun rendu à déposer.</p> : upcoming.slice(0, 3).map((item) => (
                   <button key={item.id} className="deadline-row" onClick={() => setActiveId(item.id)}>
                     <span className="deadline-date">{dateLabel(item.deadline, { day: "2-digit" })}<small>{dateLabel(item.deadline, { month: "short" })}</small></span>
-                    <span className="deadline-content"><strong>{item.title}</strong><small>{item.subject || "Sans matière"} · {status(item)}</small>{deadlineWarning(item, today) && <span className="deadline-warning">{deadlineWarning(item, today)}</span>}</span>
+                    <span className="deadline-content"><strong>{item.title}</strong><small><span className="subject-inline" style={subjectStyle(item.subject, subjects)}>{item.subject || "Sans matière"}</span> · {status(item)}</small>{deadlineWarning(item, today) && <span className="deadline-warning">{deadlineWarning(item, today)}</span>}</span>
                     <ChevronRight size={17} />
                   </button>
                 ))}
               </section>
             </div>
           </>
-        ) : (
+        ) : tab === "rendus" ? (
           <section className="assignments-section">
             <p className="eyebrow">TOUT AU MÊME ENDROIT</p>
             <h1>Mes <em>rendus.</em></h1>
@@ -343,13 +736,58 @@ export function Demo() {
             <div className="assignment-list">
               {[...assignments].sort((a, b) => a.deadline.localeCompare(b.deadline)).map((item) => (
                 <button className="assignment-card" key={item.id} onClick={() => setActiveId(item.id)}>
-                  <span className="card-top"><span className="subject-pill">{item.subject || "Sans matière"}</span><span>{deadlineLabel(item.deadline)}</span></span>
+                  <span className="card-top"><span className="subject-pill" style={subjectStyle(item.subject, subjects)}>{item.subject || "Sans matière"}</span><span>{deadlineLabel(item.deadline)}</span></span>
                   <strong>{item.title}</strong>
                   {deadlineWarning(item, today) && <span className="deadline-warning">{deadlineWarning(item, today)}</span>}
                   <span className="card-bottom"><span>{status(item)}</span><ChevronRight size={18} /></span>
                 </button>
               ))}
             </div>
+          </section>
+        ) : (
+          <section className="subjects-section">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">ORGANISER TES RENDUS</p>
+                <h1>Mes <em>matières.</em></h1>
+              </div>
+              <button className="primary-button subject-add-button" onClick={() => {
+                setEditingSubject(null);
+                setSubjectError("");
+                setSubjectFormOpen((open) => !open);
+              }}><Plus size={18} /> Ajouter</button>
+            </div>
+            <p className="muted">Crée tes matières et choisis une couleur pour les retrouver facilement dans tes rendus.</p>
+            {subjectFormOpen && (
+              <SubjectForm
+                key={editingSubject ?? "nouvelle-matiere"}
+                subject={subjects.find((subject) => subject.name === editingSubject)}
+                onSubmit={saveSubject}
+                onCancel={() => { setEditingSubject(null); setSubjectFormOpen(false); setSubjectError(""); }}
+                formError={subjectError}
+                storageError={storageError}
+              />
+            )}
+            {subjects.length === 0 ? (
+              <div className="empty-card"><span>✳</span><p>Aucune matière pour le moment.</p><small>Ajoute une matière pour la choisir lors de la création d’un rendu.</small></div>
+            ) : (
+              <div className="subject-list">
+                {[...subjects].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, "fr")).map((subject) => (
+                  <article className={`subject-card ${subject.archived ? "subject-archived" : ""}`} key={subject.name}>
+                    <span className="subject-pill" style={subjectStyle(subject.name, subjects)}>{subject.name}</span>
+                    <span className="subject-state">{subject.archived ? "Archivée" : "Disponible pour les nouveaux rendus"}</span>
+                    <div className="subject-actions">
+                      <button className="secondary-button" onClick={() => {
+                        setEditingSubject(subject.name);
+                        setSubjectFormOpen(true);
+                        setSubjectError("");
+                      }}>Modifier</button>
+                      <button className="text-button" onClick={() => toggleSubjectArchive(subject)}>{subject.archived ? "Réactiver" : "Archiver"}</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </section>
         )}
       </main>
@@ -358,6 +796,7 @@ export function Demo() {
         <button className={tab === "agenda" ? "nav-active" : ""} onClick={() => setTab("agenda")} aria-current={tab === "agenda" ? "page" : undefined}><CalendarDays size={21} /><span>Agenda</span></button>
         <button className="add-button" onClick={() => { setFormError(""); setCreating(true); }} aria-label="Ajouter un rendu"><Plus size={27} /></button>
         <button className={tab === "rendus" ? "nav-active" : ""} onClick={() => setTab("rendus")} aria-current={tab === "rendus" ? "page" : undefined}><ClipboardList size={21} /><span>Rendus</span></button>
+        <button className={tab === "matieres" ? "nav-active" : ""} onClick={() => setTab("matieres")} aria-current={tab === "matieres" ? "page" : undefined}><BookOpen size={21} /><span>Matières</span></button>
       </nav>
 
       <Dialog.Root open={themeOpen} onOpenChange={setThemeOpen}>
@@ -376,7 +815,7 @@ export function Demo() {
                   <div className="preview-calendar-heading"><strong>Cette semaine</strong><span>{dateLabel(selected, { weekday: "long", day: "numeric", month: "long" })}</span></div>
                   <div className="preview-task">
                     <span className="preview-check" aria-hidden="true" />
-                    <span><strong>{daySteps[0]?.step.title ?? "Rien de planifié pour ce jour"}</strong><small>{daySteps[0]?.assignment.subject || "Programme du jour"}</small></span>
+                    <span><strong>{daySteps[0]?.step.title ?? "Rien de planifié pour ce jour"}</strong><small><span className="subject-inline" style={subjectStyle(daySteps[0]?.assignment.subject ?? "", subjects)}>{daySteps[0]?.assignment.subject || "Programme du jour"}</span></small></span>
                   </div>
                   <div className="preview-next"><span>PROCHAIN RENDU{upcoming[0] ? ` · ${deadlineLabel(upcoming[0].deadline)}` : ""}</span><strong>{upcoming[0]?.title ?? "Aucun rendu à déposer"}</strong></div>
                 </div>
@@ -437,7 +876,7 @@ export function Demo() {
           <Dialog.Content className="sheet" onPointerDownOutside={(event) => event.preventDefault()}>
             <div className="sheet-heading"><div><p className="eyebrow">UN SUJET DE PLUS ?</p><Dialog.Title>Nouveau rendu</Dialog.Title></div><Dialog.Close className="icon-button" aria-label="Fermer"><X size={20} /></Dialog.Close></div>
             <Dialog.Description className="sheet-description">Garde les informations essentielles au même endroit. Tu pourras ajouter des étapes ensuite.</Dialog.Description>
-            <AssignmentForm onSubmit={(event) => saveAssignment(event)} formError={formError} storageError={storageError} />
+            <AssignmentForm subjects={subjects} onSubmit={(event) => saveAssignment(event)} formError={formError} storageError={storageError} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
@@ -456,10 +895,10 @@ export function Demo() {
         <Dialog.Portal>
           <Dialog.Overlay className="overlay" />
           {active && <Dialog.Content className="sheet">
-            <div className="sheet-heading"><div><p className="eyebrow">{active.subject || "RENDU"}</p><Dialog.Title>{active.title}</Dialog.Title></div><Dialog.Close className="icon-button" aria-label="Fermer"><X size={20} /></Dialog.Close></div>
+            <div className="sheet-heading"><div><p className="eyebrow"><span className="subject-inline" style={subjectStyle(active.subject, subjects)}>{active.subject || "RENDU"}</span></p><Dialog.Title>{active.title}</Dialog.Title></div><Dialog.Close className="icon-button" aria-label="Fermer"><X size={20} /></Dialog.Close></div>
             <Dialog.Description className="sheet-description">À rendre le {deadlineLabel(active.deadline)} · {status(active)}</Dialog.Description>
             {editing ? (
-              <AssignmentForm assignment={active} onSubmit={(event) => saveAssignment(event, active)} formError={formError} storageError={storageError} onCancel={() => { setEditing(false); setFormError(""); }} />
+              <AssignmentForm assignment={active} subjects={subjects} onSubmit={(event) => saveAssignment(event, active)} formError={formError} storageError={storageError} onCancel={() => { setEditing(false); setFormError(""); }} />
             ) : <>
             {deadlineWarning(active, today) && <p className="deadline-warning detail-warning">{deadlineWarning(active, today)}</p>}
             <div className="detail-actions">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, assignmentSchema, deadlineWarning, demoAssignments, localDate, mondayOf, proposeStepDates } from "./demo";
+import { addDays, assignmentSchema, deadlineWarning, demoAssignments, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema } from "./demo";
 
 describe("démonstration", () => {
   it("crée plusieurs rendus valides sur trois semaines, sans cours", () => {
@@ -19,6 +19,32 @@ describe("démonstration", () => {
   it("refuse les liens autres que http et https", () => {
     const assignment = { ...demoAssignments(new Date())[0], documentUrl: "javascript:alert(1)" };
     expect(assignmentSchema.safeParse(assignment).success).toBe(false);
+  });
+
+  it("crée une matière colorée par matière déjà présente et garde la liste unique", () => {
+    const assignments = demoAssignments(new Date());
+    assignments.push({ ...assignments[0], id: "another", title: "Autre rendu" });
+    const subjects = subjectsForAssignments(assignments);
+
+    expect(subjects.map((subject) => subject.name)).toEqual([
+      "Littérature moderne",
+      "Cinéma",
+      "Poésie",
+      "Études filmiques",
+    ]);
+    expect(subjects.every((subject) => subjectSchema.safeParse(subject).success)).toBe(true);
+    expect(subjectTextColor("#ffffff")).toBe("#000000");
+    expect(subjectTextColor("#000000")).toBe("#ffffff");
+  });
+
+  it("refuse les matières de même nom et complète les matières des anciens rendus", () => {
+    expect(subjectsSchema.safeParse([
+      { name: "Histoire", color: "#315b8a", archived: false },
+      { name: "histoire", color: "#3f765a", archived: false },
+    ]).success).toBe(false);
+
+    const assignments = [{ ...demoAssignments(new Date())[0], subject: "Histoire" }];
+    expect(mergeAssignmentSubjects([], assignments).map((subject) => subject.name)).toEqual(["Histoire"]);
   });
 
   it("trouve le lundi même lorsque le jour est un dimanche", () => {
