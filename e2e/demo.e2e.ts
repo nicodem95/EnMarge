@@ -1,0 +1,347 @@
+import { expect, test } from "@playwright/test";
+
+test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Démonstration locale")).toBeVisible();
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await page.getByLabel("Titre du rendu").fill("Dossier personnel");
+  await page.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
+  await page.getByLabel("Consignes").fill("Vérifier les sources.");
+  await page.getByLabel("Lien vers le sujet").fill("https://example.com/sujet");
+  await page.getByRole("button", { name: "Créer le rendu" }).click();
+
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByText("Pas d’étapes pour le moment.")).toBeVisible();
+  await expect(detail.getByRole("link", { name: "Ouvrir le sujet" })).toHaveAttribute("href", "https://example.com/sujet");
+  await detail.getByLabel("Nouvelle étape").fill("Relire le dossier");
+  await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+  await detail.getByLabel("Planifier ou reporter").fill("2027-01-15");
+  await detail.getByLabel("Travail terminé").check();
+  await expect(detail.getByLabel("Dépôt effectué")).not.toBeChecked();
+  await detail.getByRole("button", { name: "Fermer" }).click();
+  await expect(page.getByRole("button", { name: /Dossier personnel/ })).toContainText("Terminé · à déposer");
+
+  await page.reload();
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await page.getByRole("button", { name: /Dossier personnel/ }).click();
+  await expect(detail.getByLabel("Travail terminé")).toBeChecked();
+  await expect(detail.getByLabel("Dépôt effectué")).not.toBeChecked();
+  await expect(detail.getByLabel("Planifier ou reporter")).toHaveValue("2027-01-15");
+  await detail.getByLabel("Dépôt effectué").check();
+  await detail.getByRole("button", { name: "Fermer" }).click();
+  await expect(page.getByRole("button", { name: /Dossier personnel/ })).toContainText("Rendu");
+});
+
+test("coche une étape dans la semaine et permet de la reporter", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 5, 12));
+  await page.goto("/");
+  const step = page.getByRole("button", { name: "Terminer : Relire le sujet et dégager la problématique" });
+  await step.click();
+  await expect(page.getByRole("button", { name: "Marquer à faire : Relire le sujet et dégager la problématique" })).toBeVisible();
+  await page.getByRole("button", { name: "Relire le sujet et dégager la problématique Littérature moderne · Dissertation : le roman et le réel" }).click();
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByRole("checkbox", { name: "Relire le sujet et dégager la problématique" })).toBeChecked();
+  await detail.getByLabel("Planifier ou reporter").first().fill("2027-01-15");
+  await detail.getByRole("button", { name: "Fermer" }).click();
+  await expect(page.getByRole("button", { name: "Marquer à faire : Relire le sujet et dégager la problématique" })).not.toBeVisible();
+});
+
+test("reporte une étape depuis l’agenda sur petit écran", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.clock.setFixedTime(new Date(2026, 11, 5, 12));
+  await page.goto("/");
+  const report = page.getByRole("button", { name: "Reporter : Relire le sujet et dégager la problématique" });
+  await report.click();
+  await page.getByRole("button", { name: "Annuler", exact: true }).click();
+  await expect(report).toBeVisible();
+  await report.click();
+  await page.getByLabel("Nouvelle date").fill("2026-12-06");
+  await expect(report).not.toBeVisible();
+  await page.getByRole("button", { name: /dimanche 6 décembre, 2 étapes à faire/ }).click();
+  await expect(report).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: /dimanche 6 décembre, 2 étapes à faire/ }).click();
+  await expect(report).toBeVisible();
+});
+
+test("modifie un rendu et ses étapes, puis confirme ou annule leur suppression", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await page.getByLabel("Titre du rendu").fill("Dossier initial");
+  await page.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
+  await page.getByRole("button", { name: "Créer le rendu" }).click();
+  const detail = page.getByRole("dialog");
+  await detail.getByLabel("Nouvelle étape").fill("Première étape");
+  await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+  await detail.getByRole("button", { name: "Modifier le rendu" }).click();
+  await detail.getByLabel("Titre du rendu").fill("Dossier modifié");
+  await detail.getByLabel("Consignes").fill("Consignes modifiées");
+  await detail.getByLabel("Lien de dépôt").fill("https://example.com/depot");
+  await detail.getByRole("button", { name: "Enregistrer les modifications" }).click();
+  await expect(detail.getByText("Consignes modifiées")).toBeVisible();
+  await expect(detail.getByRole("link", { name: "Ouvrir la plateforme de dépôt" })).toHaveAttribute("href", "https://example.com/depot");
+  await detail.getByRole("button", { name: "Modifier l’étape Première étape" }).click();
+  await detail.getByLabel("Intitulé de l’étape").fill("Étape modifiée");
+  await detail.getByRole("button", { name: "Enregistrer", exact: true }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await page.getByRole("button", { name: /Dossier modifié/ }).click();
+  await expect(detail.getByText("Consignes modifiées")).toBeVisible();
+  await expect(detail.getByRole("checkbox", { name: "Étape modifiée" })).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await detail.getByRole("button", { name: "Supprimer l’étape Étape modifiée" }).click();
+  await expect(detail.getByRole("checkbox", { name: "Étape modifiée" })).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await detail.getByRole("button", { name: "Supprimer l’étape Étape modifiée" }).click();
+  await expect(detail.getByText("Pas d’étapes pour le moment.")).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await detail.getByRole("button", { name: "Supprimer le rendu" }).click();
+  await expect(detail).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await detail.getByRole("button", { name: "Supprimer le rendu" }).click();
+  await expect(detail).not.toBeVisible();
+  await expect(page.getByRole("button", { name: /Dossier modifié/ })).not.toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Dossier modifié/ })).not.toBeVisible();
+  await expect(page.getByRole("button", { name: /Dissertation : le roman et le réel/ })).toBeVisible();
+});
+
+test("prévisualise une proposition sans écraser les dates et l’applique seulement après confirmation", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 5, 12));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await page.getByLabel("Titre du rendu").fill("Rendu à organiser");
+  await page.getByLabel("Date et heure limites").fill("2026-12-10T18:00");
+  await page.getByRole("button", { name: "Créer le rendu" }).click();
+  const detail = page.getByRole("dialog");
+  for (const title of ["Déjà prévu", "Recherche", "Relecture"]) {
+    await detail.getByLabel("Nouvelle étape").fill(title);
+    await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+  }
+  await detail.getByLabel("Planifier ou reporter").first().fill("2026-12-07");
+  await detail.getByRole("button", { name: "Proposer une répartition" }).click();
+  await expect(detail.getByText("Vérifie ces dates", { exact: false })).toBeVisible();
+  await expect(detail.getByLabel("Planifier ou reporter").nth(1)).toHaveValue("");
+  await detail.getByRole("button", { name: "Annuler", exact: true }).click();
+  await expect(detail.getByLabel("Planifier ou reporter").nth(1)).toHaveValue("");
+  await detail.getByRole("button", { name: "Proposer une répartition" }).click();
+  await detail.getByRole("button", { name: "Appliquer ces dates" }).click();
+  await expect(detail.getByLabel("Planifier ou reporter").nth(0)).toHaveValue("2026-12-07");
+  await expect(detail.getByLabel("Planifier ou reporter").nth(1)).toHaveValue("2026-12-05");
+  await expect(detail.getByLabel("Planifier ou reporter").nth(2)).toHaveValue("2026-12-09");
+  await page.reload();
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await page.getByRole("button", { name: /Rendu à organiser/ }).click();
+  await expect(detail.getByLabel("Planifier ou reporter").nth(1)).toHaveValue("2026-12-05");
+  await expect(detail.getByLabel("Planifier ou reporter").nth(2)).toHaveValue("2026-12-09");
+});
+
+test("signale les échéances et ne propose pas de dates après leur dépassement", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 5, 12));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await page.getByLabel("Titre du rendu").fill("Échéance passée");
+  await page.getByLabel("Date et heure limites").fill("2026-12-05T11:00");
+  await page.getByRole("button", { name: "Créer le rendu" }).click();
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByText("Échéance dépassée · dépôt à vérifier")).toBeVisible();
+  await detail.getByLabel("Nouvelle étape").fill("Relecture");
+  await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+  await detail.getByRole("button", { name: "Proposer une répartition" }).click();
+  await expect(detail.getByRole("alert")).toContainText("l’échéance est déjà passée");
+  await detail.getByLabel("Dépôt effectué").check();
+  await expect(detail.getByText("Échéance dépassée · dépôt à vérifier")).not.toBeVisible();
+  await expect(detail.getByRole("button", { name: "Proposer une répartition" })).not.toBeVisible();
+});
+
+test("conserve le formulaire de modification si l’enregistrement échoue", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await page.getByRole("button", { name: /Dissertation : le roman et le réel/ }).click();
+  const detail = page.getByRole("dialog");
+  await detail.getByRole("button", { name: "Modifier le rendu" }).click();
+  await detail.getByLabel("Titre du rendu").fill("Modification à conserver");
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error("Stockage indisponible"); }; });
+  await detail.getByRole("button", { name: "Enregistrer les modifications" }).click();
+  await expect(detail.getByRole("alert")).toContainText("Enregistrement impossible");
+  await expect(detail.getByLabel("Titre du rendu")).toHaveValue("Modification à conserver");
+  await page.reload();
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Dissertation : le roman et le réel/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Modification à conserver/ })).not.toBeVisible();
+});
+
+test("signale un échec d’enregistrement sans fermer le formulaire", async ({ page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new Error("Stockage indisponible"); };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await page.getByLabel("Titre du rendu").fill("Ne doit pas être perdu");
+  await page.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
+  await page.getByRole("button", { name: "Créer le rendu" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Enregistrement impossible");
+  await expect(page.getByLabel("Titre du rendu")).toHaveValue("Ne doit pas être perdu");
+});
+
+test("personnalise l’ambiance et le mode, puis conserve le choix sans effacer les rendus", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+  await page.getByLabel("Titre du rendu").fill("Mon rendu conservé");
+  await page.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
+  await page.getByRole("button", { name: "Créer le rendu" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Fermer" }).click();
+
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Bleu électrique", { exact: true }).click();
+  await dialog.getByRole("radio", { name: "Sombre" }).check();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "bleu");
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+  await dialog.getByRole("button", { name: "Terminé" }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "bleu");
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Mon rendu conservé/ })).toBeVisible();
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await expect(dialog.getByRole("radio", { name: /Bleu électrique/ })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: "Sombre" })).toBeChecked();
+});
+
+test("signale l’échec d’enregistrement du thème sans changer le choix actif", async ({ page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new Error("Stockage indisponible"); };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Lavande", { exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Impossible d’enregistrer ce thème");
+  await expect(dialog.getByRole("radio", { name: /Cerise/ })).toBeChecked();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "cerise");
+});
+
+test("prévisualise et conserve des couleurs libres sans perdre le thème précédent", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("theme-test-loaded")) {
+      localStorage.setItem("en-marge-demo-theme-v1", JSON.stringify({ palette: "lavande", appearance: "sombre" }));
+      sessionStorage.setItem("theme-test-loaded", "1");
+    }
+  });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "lavande");
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  const dialog = page.getByRole("dialog");
+  const preview = dialog.getByRole("region", { name: "Aperçu de ton agenda" });
+  await expect(preview.getByText("Cette semaine")).toBeVisible();
+  await expect(preview.getByText("Dissertation : le roman et le réel")).toBeVisible();
+  const previous = await preview.locator(".preview-window").evaluate((element) => getComputedStyle(element).backgroundColor);
+  await dialog.getByLabel("Couleur principale").fill("#ffcc00");
+  await dialog.getByLabel("Teinte du fond").fill("#0088ff");
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
+  await preview.scrollIntoViewIfNeeded();
+  await expect(preview).toBeInViewport();
+  await expect(preview.locator(".preview-window")).not.toHaveCSS("background-color", previous);
+  await expect(dialog.getByText("Palette personnalisée active")).toBeVisible();
+  await dialog.getByRole("button", { name: "Terminé" }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#ffcc00");
+  await expect(dialog.getByLabel("Teinte du fond")).toHaveValue("#0088ff");
+  await dialog.getByText("Cerise", { exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "cerise");
+  await dialog.getByText("Mes couleurs", { exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
+  await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#ffcc00");
+});
+
+test("les réglages restent accessibles sur un petit écran", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Sauge", { exact: true }).click();
+  await dialog.getByLabel("Couleur principale").fill("#557799");
+  await dialog.getByRole("radio", { name: "Sombre" }).check();
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+  await dialog.getByRole("button", { name: "Terminé" }).click();
+  await expect(dialog).not.toBeVisible();
+});
+
+test("le mode automatique suit l’appareil, conserve les couleurs et respecte le choix manuel", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Couleur principale").fill("#557799");
+  await dialog.getByLabel("Teinte du fond").fill("#ccaa66");
+  await dialog.getByRole("radio", { name: "Automatique" }).check();
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "clair");
+  const lightBackground = await page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+  await expect(page.locator("body")).not.toHaveCSS("background-color", lightBackground);
+  await dialog.getByRole("button", { name: "Terminé" }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await expect(dialog.getByRole("radio", { name: "Automatique" })).toBeChecked();
+  await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#557799");
+  await expect(dialog.getByLabel("Teinte du fond")).toHaveValue("#ccaa66");
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "clair");
+  await dialog.getByRole("radio", { name: "Sombre", exact: true }).check();
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+});
+
+test("garde un contraste lisible pour chaque ambiance en clair et sombre", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Personnaliser" }).click();
+  const dialog = page.getByRole("dialog");
+  for (const appearance of ["Clair", "Sombre"]) {
+    await dialog.getByRole("radio", { name: appearance }).check();
+    for (const palette of ["Cerise", "Lavande", "Bleu électrique", "Sauge"]) {
+      await dialog.getByText(palette, { exact: true }).click();
+      const ratios = await page.evaluate(() => {
+        const colors = (selector: string) => {
+          const element = document.querySelector(selector);
+          if (!element) throw new Error(`Missing ${selector}`);
+          const style = getComputedStyle(element);
+          return [style.color, style.backgroundColor];
+        };
+        const luminance = (color: string) => {
+          const rgb = color.match(/\d+/g)?.slice(0, 3).map(Number);
+          if (!rgb || rgb.length !== 3) throw new Error(`Invalid color: ${color}`);
+          const [red, green, blue] = rgb.map((value) => {
+            const channel = value / 255;
+            return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        const contrast = (foreground: string, background: string) => {
+          const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+          return (values[0] + 0.05) / (values[1] + 0.05);
+        };
+        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".deadline-date", ".demo-notice"]
+          .map((selector) => {
+            const [foreground, background] = colors(selector);
+            return { selector, ratio: contrast(foreground, background) };
+          });
+      });
+      for (const { selector, ratio } of ratios) {
+        expect(ratio, `${appearance} ${palette} ${selector}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  }
+});

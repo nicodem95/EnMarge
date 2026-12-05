@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { addDays, assignmentSchema, deadlineWarning, demoAssignments, localDate, mondayOf, proposeStepDates } from "./demo";
+
+describe("démonstration", () => {
+  it("crée plusieurs rendus valides sur trois semaines, sans cours", () => {
+    const now = new Date(2026, 11, 5, 12);
+    const assignments = demoAssignments(now);
+    expect(assignments).toHaveLength(4);
+    expect(assignments.every((item) => assignmentSchema.safeParse(item).success)).toBe(true);
+    expect(assignments[0].deadline.startsWith(localDate(addDays(now, 6)))).toBe(true);
+    expect(assignments[3].deadline.startsWith(localDate(addDays(now, 20)))).toBe(true);
+  });
+
+  it("autorise un devoir sans étapes, terminé mais non déposé", () => {
+    const assignment = { ...demoAssignments(new Date())[0], steps: [], finished: true, submittedAt: null };
+    expect(assignmentSchema.parse(assignment).submittedAt).toBeNull();
+  });
+
+  it("refuse les liens autres que http et https", () => {
+    const assignment = { ...demoAssignments(new Date())[0], documentUrl: "javascript:alert(1)" };
+    expect(assignmentSchema.safeParse(assignment).success).toBe(false);
+  });
+
+  it("trouve le lundi même lorsque le jour est un dimanche", () => {
+    expect(localDate(mondayOf(new Date(2026, 11, 6)))).toBe("2026-11-30");
+  });
+
+  it("propose des dates pour les seules étapes à faire et non planifiées, avant l’échéance", () => {
+    const now = new Date(2026, 11, 5, 12);
+    const assignment = {
+      ...demoAssignments(now)[0],
+      deadline: "2026-12-10T18:00",
+      steps: [
+        { id: "a", title: "A", date: "", done: false },
+        { id: "b", title: "B", date: "2026-12-06", done: false },
+        { id: "c", title: "C", date: "", done: true },
+        { id: "d", title: "D", date: "", done: false },
+      ],
+    };
+    expect(proposeStepDates(assignment, now)).toEqual([
+      { stepId: "a", date: "2026-12-05" },
+      { stepId: "d", date: "2026-12-09" },
+    ]);
+    expect(proposeStepDates({ ...assignment, deadline: "2026-12-05T18:00" }, now).map((item) => item.date))
+      .toEqual(["2026-12-05", "2026-12-05"]);
+    expect(proposeStepDates({ ...assignment, deadline: "2026-12-05T11:00" }, now)).toEqual([]);
+    expect(proposeStepDates({ ...assignment, finished: true }, now)).toEqual([]);
+    expect(proposeStepDates({ ...assignment, submittedAt: now.toISOString() }, now)).toEqual([]);
+  });
+
+  it("signale les échéances proches ou dépassées uniquement tant que le dépôt n’est pas déclaré", () => {
+    const now = new Date(2026, 11, 5, 12);
+    const assignment = { ...demoAssignments(now)[0], deadline: "2026-12-08T12:00" };
+    expect(deadlineWarning(assignment, now)).toBe("Échéance sous 72 h");
+    expect(deadlineWarning({ ...assignment, deadline: "2026-12-08T12:01" }, now)).toBeNull();
+    expect(deadlineWarning({ ...assignment, deadline: "2026-12-05T12:00", finished: true }, now))
+      .toBe("Échéance dépassée · dépôt à vérifier");
+    expect(deadlineWarning({ ...assignment, submittedAt: now.toISOString() }, now)).toBeNull();
+  });
+});
