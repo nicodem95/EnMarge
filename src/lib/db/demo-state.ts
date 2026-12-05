@@ -140,7 +140,7 @@ export async function loadDemoState(sessionId: string) {
 
   for (const step of stepRows) {
     const steps = stepsByAssignmentId.get(step.assignmentId) ?? [];
-    steps.push({ id: step.id, title: step.title, date: step.date, done: step.done });
+    steps.push({ id: step.id, title: step.title, date: step.date, done: step.done, durationMinutes: step.durationMinutes });
     stepsByAssignmentId.set(step.assignmentId, steps);
   }
 
@@ -226,6 +226,7 @@ export async function saveDemoState(sessionId: string, input: unknown, userId: s
         title: step.title,
         date: step.date,
         done: step.done,
+        durationMinutes: step.durationMinutes ?? null,
         position,
       })));
       if (stepValues.length) await tx.insert(assignmentSteps).values(stepValues);

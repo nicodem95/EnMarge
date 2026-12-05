@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, assignmentSchema, deadlineWarning, demoAssignments, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema } from "./demo";
+import { addDays, assignmentSchema, dayLoad, deadlineWarning, demoAssignments, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema, suggestMove } from "./demo";
 
 describe("démonstration", () => {
   it("crée plusieurs rendus valides sur trois semaines, sans cours", () => {
@@ -49,6 +49,32 @@ describe("démonstration", () => {
 
   it("trouve le lundi même lorsque le jour est un dimanche", () => {
     expect(localDate(mondayOf(new Date(2026, 11, 6)))).toBe("2026-11-30");
+  });
+
+  it("accepte les anciennes étapes et calcule les durées restantes, estimées ou non", () => {
+    const assignment = { ...demoAssignments(new Date(2026, 11, 7))[0], steps: [
+      { id: "1", title: "A", date: "2026-12-07", done: false, durationMinutes: 45 },
+      { id: "2", title: "B", date: "2026-12-07", done: false },
+      { id: "3", title: "C", date: "2026-12-07", done: true, durationMinutes: 60 },
+    ] };
+    expect(stepSchema.safeParse(assignment.steps[1]).success).toBe(true);
+    expect(stepSchema.safeParse({ ...assignment.steps[1], durationMinutes: 0 }).success).toBe(false);
+    expect(formatLoad(dayLoad([assignment], "2026-12-07"))).toBe("45 min + 1 étape sans durée");
+    expect(formatLoad(dayLoad([assignment], "2026-12-08"))).toBe("Libre");
+  });
+
+  it("ne suggère qu’un déplacement utile, futur, avant le rendu et respectant l’ordre", () => {
+    const now = new Date(2026, 11, 7, 9);
+    const assignment = { ...demoAssignments(now)[0], deadline: "2026-12-09T18:00", steps: [
+      { id: "a", title: "A", date: "2026-12-07", done: false, durationMinutes: 60 },
+      { id: "b", title: "B", date: "2026-12-07", done: false, durationMinutes: 40 },
+      { id: "c", title: "C", date: "2026-12-09", done: false, durationMinutes: 20 },
+    ] };
+    const days = ["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"];
+    expect(suggestMove([assignment], "2026-12-07", days, now)).toMatchObject({ stepId: "b", date: "2026-12-08" });
+    expect(suggestMove([{ ...assignment, steps: [...assignment.steps, { id: "d", title: "D", date: "2026-12-07", done: false }] }], "2026-12-07", days, now)).toBeNull();
+    expect(suggestMove([assignment], "2026-12-07", ["2026-12-06", "2026-12-10"], now)).toBeNull();
+    expect(suggestMove([{ ...assignment, steps: assignment.steps.map((step) => ({ ...step, date: "2026-12-07" })) }], "2026-12-07", ["2026-12-08"], now)?.stepId).toBe("c");
   });
 
   it("propose des dates pour les seules étapes à faire et non planifiées, avant l’échéance", () => {

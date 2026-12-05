@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, Cli
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { signIn, signOut as authSignOut } from "next-auth/react";
 import { z } from "zod";
-import { addDays, assignmentSchema, assignmentsSchema, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, subjectSchema, subjectTextColor, subjectsForAssignments, type Assignment, type DemoState, type Subject } from "@/lib/demo";
+import { addDays, assignmentSchema, assignmentsSchema, dayLoad, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, formatDuration, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, suggestMove, type Assignment, type DemoState, type Subject } from "@/lib/demo";
 import { customThemeTokens, defaultTheme, palettes, themeSchema, THEME_STORAGE_KEY, type Theme } from "@/lib/theme";
 
 const STORAGE_KEY = "en-marge-demo-v2";
@@ -77,6 +77,32 @@ function status(assignment: Assignment): string {
   return `${assignment.steps.filter((step) => step.done).length}/${assignment.steps.length} étapes`;
 }
 
+function DurationFields({ initial }: { initial?: number | null }) {
+  const presets = [15, 30, 45, 60];
+  const [choice, setChoice] = useState(initial ? (presets.includes(initial) ? String(initial) : "custom") : "");
+  return (
+    <div className="duration-fields">
+      <label>Durée estimée
+        <select name="durationPreset" value={choice} onChange={(event) => setChoice(event.target.value)}>
+          <option value="">Sans estimation</option>
+          {presets.map((minutes) => <option value={minutes} key={minutes}>{minutes} min</option>)}
+          <option value="custom">Autre durée…</option>
+        </select>
+      </label>
+      {choice === "custom" && <label>Autre durée (min)
+        <input name="durationCustom" type="number" min="1" max="1440" step="1" placeholder="Facultatif" defaultValue={initial && !presets.includes(initial) ? initial : ""} />
+      </label>}
+    </div>
+  );
+}
+
+function durationFromForm(form: FormData): number | null {
+  const custom = form.get("durationCustom");
+  const preset = form.get("durationPreset");
+  const value = typeof custom === "string" && custom.trim() ? custom : preset === "custom" ? "" : preset;
+  return typeof value === "string" && value ? Number(value) : null;
+}
+
 function AssignmentForm({ assignment, subjects, onSubmit, formError, storageError, onCancel }: {
   assignment?: Assignment;
   subjects: Subject[];
@@ -139,6 +165,7 @@ export function Demo() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editingStep, setEditingStep] = useState<string | null>(null);
+  const [durationFormKey, setDurationFormKey] = useState(0);
   const [rescheduling, setRescheduling] = useState<{ assignmentId: string; stepId: string } | null>(null);
   const [stepError, setStepError] = useState("");
   const [proposal, setProposal] = useState<ReturnType<typeof proposeStepDates> | null>(null);
@@ -592,16 +619,19 @@ export function Demo() {
   );
   const upcoming = [...assignments].filter((item) => !item.submittedAt).sort((a, b) => a.deadline.localeCompare(b.deadline));
   const active = assignments.find((item) => item.id === activeId);
+  const suggestion = suggestMove(assignments, selected, days.map(localDate), today);
+  const suggestedAssignment = suggestion && assignments.find((assignment) => assignment.id === suggestion.assignmentId);
+  const suggestedStep = suggestedAssignment?.steps.find((step) => step.id === suggestion?.stepId);
+  const suggestedTargetLoad = suggestion ? dayLoad(assignments, suggestion.date) : null;
+  const selectedLoad = dayLoad(assignments, selected);
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div>
           <p className="wordmark">en marge<span>.</span></p>
-          <p className="tagline">Organise tes semaines. Vis le reste.</p>
         </div>
         <div className="header-actions">
-          <span className="demo-pill">Démo</span>
           {authUser ? (
             <button
               className="auth-button"
@@ -626,74 +656,71 @@ export function Demo() {
       </header>
 
       <main className="main-content">
-        <div className="demo-notice">
-          {authUser
-            ? <><span>Connectée à {authUser.name || authUser.email}</span> · Les données sont enregistrées avec ce compte.</>
-            : <><span>Démonstration sans compte</span> · Données enregistrées dans la base pour cette session de navigateur. Pas de synchronisation entre appareils.</>}
-          <button onClick={reset} className="reset-button"><RotateCcw size={14} /> Réinitialiser</button>
-        </div>
+        <details className="demo-notice">
+          <summary>{authUser ? `Connectée à ${authUser.name || authUser.email}` : "Démonstration sans compte"}</summary>
+          <p>{authUser ? "Les données sont enregistrées avec ce compte." : "Données enregistrées pour ce navigateur, sans synchronisation entre appareils."}</p>
+          <button onClick={reset} className="reset-button"><RotateCcw size={14} /> Réinitialiser la démonstration</button>
+        </details>
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
         {databaseError && <p className="error-banner" role="alert">{databaseError}</p>}
         {authError && <p className="error-banner" role="alert">{authError}</p>}
 
         {tab === "agenda" ? (
           <>
-            <section className="intro">
-              <p className="eyebrow">TON ESPACE POUR RESPIRER</p>
-              <h1>Ta semaine,<br /><em>en un coup d’œil.</em></h1>
-              <p>Un peu d’organisation, beaucoup plus de place pour le reste.</p>
-            </section>
-
             <section className="week-card" aria-label="Sélection de la semaine">
               <div className="section-heading">
                 <div>
-                  <p className="eyebrow">AU FIL DES JOURS</p>
-                  <h2>Cette semaine</h2>
+                  <h1>Ma semaine<span className="week-title-dot">.</span></h1>
+                  <p className="week-range">{dateLabel(localDate(days[0]), { day: "numeric", month: "short" })} — {dateLabel(localDate(days[6]), { day: "numeric", month: "short", year: "numeric" })}</p>
                 </div>
                 <div className="week-controls">
                   <button className="icon-button" aria-label="Semaine précédente" onClick={() => setSelected(localDate(addDays(selectedDate, -7)))}><ArrowLeft size={18} /></button>
                   <button className="icon-button" aria-label="Semaine suivante" onClick={() => setSelected(localDate(addDays(selectedDate, 7)))}><ArrowRight size={18} /></button>
                 </div>
               </div>
-              <p className="week-range">{dateLabel(localDate(days[0]), { day: "numeric", month: "long" })} — {dateLabel(localDate(days[6]), { day: "numeric", month: "long", year: "numeric" })}</p>
               <div className="day-strip">
                 {days.map((day) => {
                   const key = localDate(day);
-                  const count = assignments.flatMap((a) => a.steps).filter((step) => step.date === key && !step.done).length;
+                  const load = dayLoad(assignments, key);
+                  const hasDeadline = assignments.some((assignment) => !assignment.submittedAt && assignment.deadline.slice(0, 10) === key);
+                  const isToday = key === localDate(today);
                   return (
-                    <button key={key} className={`day-button ${selected === key ? "selected" : ""}`} onClick={() => setSelected(key)} aria-pressed={selected === key} aria-label={`${dateLabel(key, { weekday: "long", day: "numeric", month: "long" })}, ${count} étape${count > 1 ? "s" : ""} à faire`}>
-                      <span>{dateLabel(key, { weekday: "short" }).replace(".", "")}</span>
-                      <strong>{day.getDate()}</strong>
-                      <span className="day-count" aria-hidden="true">{count ? count : "–"}</span>
+                    <button key={key} className={`day-button ${selected === key ? "selected" : ""} ${isToday ? "today" : ""}`} onClick={() => setSelected(key)} aria-pressed={selected === key} aria-current={isToday ? "date" : undefined} aria-label={`${dateLabel(key, { weekday: "long", day: "numeric", month: "long" })}, ${load.count} étape${load.count > 1 ? "s" : ""} à faire, ${formatLoad(load)}${hasDeadline ? ", rendu à déposer" : ""}${isToday ? ", aujourd’hui" : ""}`}>
+                      <span className="day-top"><span>{dateLabel(key, { weekday: "short" }).replace(".", "")}</span><strong>{day.getDate()}</strong>{hasDeadline && <span className="deadline-mark" aria-hidden="true">◆</span>}</span>
+                      <span className="load-bars" aria-hidden="true">{[1, 2, 3].map((level) => <i key={level} className={load.count && (load.minutes >= level * 30 || (level === 1 && load.unestimated)) ? "filled" : ""} />)}</span>
+                      <span className="day-load">{load.minutes ? formatDuration(load.minutes) : !load.unestimated ? "Libre" : ""}{load.unestimated > 0 && `${load.minutes ? " + " : ""}${load.unestimated} étape${load.unestimated > 1 ? "s" : ""} sans durée`}</span>
                     </button>
                   );
                 })}
               </div>
-              <p className="week-legend">Nombre d’étapes à faire par jour</p>
+              <p className="week-legend"><span aria-hidden="true">◆</span> Rendu à déposer · Les étapes sans durée sont indiquées</p>
+            </section>
+
+            <section className="next-deadline" aria-label="Prochain rendu">
+              {upcoming[0] ? <button className="next-deadline-button" onClick={() => setActiveId(upcoming[0].id)}>
+                <span className="next-deadline-date">{dateLabel(upcoming[0].deadline, { day: "2-digit" })}<small>{dateLabel(upcoming[0].deadline, { month: "short" })}</small></span>
+                <span className="next-deadline-copy"><small>Prochain rendu · {deadlineLabel(upcoming[0].deadline)}</small><strong>{upcoming[0].title}</strong><span>{status(upcoming[0])}</span></span>
+                <ChevronRight size={18} aria-hidden="true" />
+              </button> : <p>Aucun rendu à déposer.</p>}
             </section>
 
             <div className="content-grid">
               <section className="day-section">
                 <div className="section-heading">
-                  <div>
-                    <p className="eyebrow">TON PROGRAMME</p>
-                    <h2 className="capitalize">{dateLabel(selected, { weekday: "long", day: "numeric", month: "long" })}</h2>
-                  </div>
-                  <span className="count-badge">{daySteps.length}</span>
+                  <div><h2 className="capitalize">{dateLabel(selected, { weekday: "long", day: "numeric", month: "long" })}</h2><p className="day-summary">{formatLoad(selectedLoad)}</p></div>
                 </div>
                 {daySteps.length === 0 ? (
-                  <div className="empty-card"><span>✳</span><p>Rien de planifié pour ce jour.</p><small>Ajoute des étapes à tes rendus pour les retrouver ici.</small></div>
+                  <div className="agenda-empty"><p>Rien de planifié pour ce jour.</p><small>Ajoute des étapes à tes rendus pour les retrouver ici.</small></div>
                 ) : (
                   <div className="step-list">
                     {daySteps.map(({ assignment, step }) => (
-                      <div className="step-entry" key={step.id}>
+                      <div className="step-entry" key={`${assignment.id}-${step.id}`}>
                         <div className="step-row">
                         <button className={`check-button ${step.done ? "checked" : ""}`} aria-label={`${step.done ? "Marquer à faire" : "Terminer"} : ${step.title}`} onClick={() => updateAssignment(assignment.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: !s.done } : s) }))}>{step.done && <Check size={15} />}</button>
                         <button className="step-main" onClick={() => setActiveId(assignment.id)}>
                           <span className={step.done ? "completed" : ""}>{step.title}</span>
-                          <small><span className="subject-inline" style={subjectStyle(assignment.subject, subjects)}>{assignment.subject || "Rendu"}</span> · {assignment.title}</small>
+                          <small><span className="subject-inline" style={subjectStyle(assignment.subject, subjects)}>{assignment.subject || "Rendu"}</span> · {assignment.title}{step.durationMinutes ? ` · ${formatDuration(step.durationMinutes)}` : " · Sans durée"}</small>
                         </button>
-                        <button className="icon-button" aria-label={`Ouvrir ${assignment.title}`} onClick={() => setActiveId(assignment.id)}><ChevronRight size={18} /></button>
                         </div>
                         <div className="reschedule">
                           {rescheduling?.assignmentId === assignment.id && rescheduling.stepId === step.id ? <>
@@ -705,26 +732,29 @@ export function Demo() {
                               } : item))) setRescheduling(null);
                             }} /></label>
                             <button className="text-button" onClick={() => setRescheduling(null)}>Annuler</button>
-                          </> : <button className="text-button" aria-label={`Reporter : ${step.title}`} onClick={() => setRescheduling({ assignmentId: assignment.id, stepId: step.id })}>Reporter</button>}
+                          </> : <button className="text-button" aria-label={`Reporter : ${step.title}`} onClick={() => setRescheduling({ assignmentId: assignment.id, stepId: step.id })}>Déplacer</button>}
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
-              </section>
-
-              <section className="deadline-section">
-                <div className="section-heading">
-                  <div><p className="eyebrow">GARDER LE CAP</p><h2>Prochains rendus</h2></div>
-                  <button className="text-button" onClick={() => setTab("rendus")}>Tout voir <ArrowRight size={15} /></button>
-                </div>
-                {upcoming.length === 0 ? <p className="empty-inline">Aucun rendu à déposer.</p> : upcoming.slice(0, 3).map((item) => (
-                  <button key={item.id} className="deadline-row" onClick={() => setActiveId(item.id)}>
-                    <span className="deadline-date">{dateLabel(item.deadline, { day: "2-digit" })}<small>{dateLabel(item.deadline, { month: "short" })}</small></span>
-                    <span className="deadline-content"><strong>{item.title}</strong><small><span className="subject-inline" style={subjectStyle(item.subject, subjects)}>{item.subject || "Sans matière"}</span> · {status(item)}</small>{deadlineWarning(item, today) && <span className="deadline-warning">{deadlineWarning(item, today)}</span>}</span>
-                    <ChevronRight size={17} />
-                  </button>
-                ))}
+                {suggestion && suggestedStep?.durationMinutes && suggestedTargetLoad && (
+                  <aside className="balance-suggestion" aria-label="Suggestion pour alléger la journée">
+                    <strong>Alléger cette journée</strong>
+                    <p>Déplacer « {suggestedStep.title} » ({formatDuration(suggestedStep.durationMinutes)}) à {dateLabel(suggestion.date, { weekday: "long", day: "numeric", month: "short" })} ?</p>
+                    <p>{dateLabel(selected, { weekday: "long" })} : {formatDuration(selectedLoad.minutes)} → {formatDuration(selectedLoad.minutes - suggestedStep.durationMinutes)} · {dateLabel(suggestion.date, { weekday: "long" })} : {formatDuration(suggestedTargetLoad.minutes)} → {formatDuration(suggestedTargetLoad.minutes + suggestedStep.durationMinutes)}</p>
+                    <button className="secondary-button" onClick={() => {
+                      const current = suggestMove(assignments, selected, days.map(localDate), new Date());
+                      if (!current || current.assignmentId !== suggestion.assignmentId || current.stepId !== suggestion.stepId || current.date !== suggestion.date) {
+                        setDatabaseError("La suggestion a changé. Vérifie les dates avant de déplacer l’étape.");
+                        return;
+                      }
+                      updateAssignment(suggestion.assignmentId, (item) => ({
+                        ...item, steps: item.steps.map((step) => step.id === suggestion.stepId ? { ...step, date: suggestion.date } : step),
+                      }));
+                    }}>Confirmer le déplacement</button>
+                  </aside>
+                )}
               </section>
             </div>
           </>
@@ -919,19 +949,21 @@ export function Demo() {
                   {editingStep === step.id ? (
                     <form className="step-edit" onSubmit={(event) => {
                       event.preventDefault();
-                      const title = new FormData(event.currentTarget).get("stepTitle");
-                      if (typeof title !== "string" || !title.trim()) {
-                        setStepError("Ajoute un intitulé pour cette étape.");
+                      const form = new FormData(event.currentTarget);
+                      const parsed = stepSchema.safeParse({ ...step, title: form.get("stepTitle"), durationMinutes: durationFromForm(form) });
+                      if (!parsed.success) {
+                        setStepError("Vérifie l’intitulé et la durée de l’étape (1 à 1 440 minutes).");
                         return;
                       }
                       if (save(assignments.map((item) => item.id === active.id ? {
-                        ...item, steps: item.steps.map((entry) => entry.id === step.id ? { ...entry, title: title.trim() } : entry),
+                        ...item, steps: item.steps.map((entry) => entry.id === step.id ? parsed.data : entry),
                       } : item))) {
                         setEditingStep(null);
                         setStepError("");
                       }
                     }}>
                       <label>Intitulé de l’étape<input name="stepTitle" required maxLength={200} defaultValue={step.title} /></label>
+                      <DurationFields initial={step.durationMinutes} />
                       {stepError && <p className="form-error" role="alert">{stepError}</p>}
                       <div className="step-edit-actions">
                         <button className="secondary-button" type="submit">Enregistrer</button>
@@ -949,6 +981,7 @@ export function Demo() {
                   }}><Trash2 size={17} /></button>
                   </div>
                   <label className="date-field">Planifier ou reporter <input type="date" value={step.date} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, date: event.target.value } : s) }))} /></label>
+                  <p className="step-duration">{step.durationMinutes ? formatDuration(step.durationMinutes) : "Sans durée estimée"}</p>
                   </>}
                 </div>
               ))}
@@ -956,14 +989,26 @@ export function Demo() {
             <form className="add-step" onSubmit={(event) => {
               event.preventDefault();
               const form = event.currentTarget;
-              const input = new FormData(form).get("step");
-              if (typeof input !== "string" || !input.trim()) return;
-              const next = { ...active, steps: [...active.steps, { id: crypto.randomUUID(), title: input.trim(), date: "", done: false }] };
-              if (save(assignments.map((item) => item.id === active.id ? next : item))) form.reset();
+              const values = new FormData(form);
+              const parsed = stepSchema.safeParse({ id: crypto.randomUUID(), title: values.get("step"), date: "", done: false, durationMinutes: durationFromForm(values) });
+              if (!parsed.success) {
+                setStepError("Vérifie l’intitulé et la durée de l’étape (1 à 1 440 minutes).");
+                return;
+              }
+              const next = { ...active, steps: [...active.steps, parsed.data] };
+              if (save(assignments.map((item) => item.id === active.id ? next : item))) {
+                form.reset();
+                setDurationFormKey((key) => key + 1);
+                setStepError("");
+              }
             }}>
-              <label className="sr-only" htmlFor="new-step">Nouvelle étape</label>
-              <input id="new-step" name="step" required maxLength={200} placeholder="Ajouter une étape" />
-              <button type="submit" className="icon-button" aria-label="Ajouter l’étape"><Plus size={20} /></button>
+              <div className="add-step-entry">
+                <label className="sr-only" htmlFor="new-step">Nouvelle étape</label>
+                <input id="new-step" name="step" required maxLength={200} placeholder="Ajouter une étape" />
+                <button type="submit" className="icon-button" aria-label="Ajouter l’étape"><Plus size={20} /></button>
+              </div>
+              <DurationFields key={durationFormKey} />
+              {stepError && !editingStep && <p className="form-error" role="alert">{stepError}</p>}
             </form>
             {active.steps.some((step) => !step.done && !step.date) && !active.finished && !active.submittedAt && (
               <div className="planning-assist">

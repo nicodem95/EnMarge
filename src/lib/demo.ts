@@ -15,6 +15,7 @@ export const stepSchema = z.object({
   title: z.string().trim().min(1, "Ajoute un intitulé."),
   date: z.string().regex(datePattern).or(z.literal("")),
   done: z.boolean(),
+  durationMinutes: z.number().int().min(1).max(1440).nullable().optional(),
 });
 
 export const assignmentSchema = z.object({
@@ -119,6 +120,55 @@ export function mondayOf(date: Date): Date {
   return addDays(date, -((date.getDay() + 6) % 7));
 }
 
+export function dayLoad(assignments: Assignment[], date: string) {
+  const steps = assignments.flatMap((assignment) => assignment.steps)
+    .filter((step) => step.date === date && !step.done);
+  return {
+    minutes: steps.reduce((sum, step) => sum + (step.durationMinutes ?? 0), 0),
+    unestimated: steps.filter((step) => step.durationMinutes == null).length,
+    count: steps.length,
+  };
+}
+
+export function formatDuration(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${String(minutes % 60).padStart(2, "0")}` : ""}`;
+}
+
+export function formatLoad(load: ReturnType<typeof dayLoad>): string {
+  if (!load.count) return "Libre";
+  const unknown = load.unestimated ? `${load.unestimated} étape${load.unestimated > 1 ? "s" : ""} sans durée` : "";
+  return [load.minutes ? formatDuration(load.minutes) : "", unknown].filter(Boolean).join(" + ");
+}
+
+export function suggestMove(assignments: Assignment[], source: string, days: string[], now: Date) {
+  const sourceLoad = dayLoad(assignments, source);
+  if (source < localDate(now) || sourceLoad.minutes < 60 || sourceLoad.unestimated) return null;
+
+  let best: { assignmentId: string; stepId: string; date: string; improvement: number } | null = null;
+  for (const assignment of assignments) {
+    if (assignment.finished || assignment.submittedAt || new Date(assignment.deadline) <= now) continue;
+    for (const [index, step] of assignment.steps.entries()) {
+      if (step.done || step.date !== source || !step.durationMinutes) continue;
+      const previousDates = assignment.steps.slice(0, index).map((item) => item.date).filter(Boolean);
+      const nextDates = assignment.steps.slice(index + 1).map((item) => item.date).filter(Boolean);
+      for (const date of days) {
+        if (date === source || date < localDate(now) || date > assignment.deadline.slice(0, 10)) continue;
+        if (previousDates.some((previous) => previous > date) || nextDates.some((next) => next < date)) continue;
+        const target = dayLoad(assignments, date);
+        if (target.unestimated) continue;
+        const before = sourceLoad.minutes - target.minutes;
+        const after = Math.abs(sourceLoad.minutes - step.durationMinutes - target.minutes - step.durationMinutes);
+        const improvement = before - after;
+        if (improvement > 0 && (!best || improvement > best.improvement)) {
+          best = { assignmentId: assignment.id, stepId: step.id, date, improvement };
+        }
+      }
+    }
+  }
+  return best;
+}
+
 export function deadlineWarning(assignment: Assignment, now: Date): string | null {
   if (assignment.submittedAt) return null;
   const remaining = new Date(assignment.deadline).getTime() - now.getTime();
@@ -148,26 +198,26 @@ export function demoAssignments(today: Date): Assignment[] {
   const day = (offset: number) => localDate(addDays(today, offset));
   const assignment = (
     id: string, title: string, subject: string, deadline: number,
-    steps: [string, number, boolean][],
+    steps: [string, number, boolean, number?][],
   ): Assignment => ({
     id, title, subject,
     instructions: "Sujet fictif pour découvrir En Marge.",
     documentUrl: "", submissionUrl: "",
     deadline: `${day(deadline)}T23:59`, finished: false, submittedAt: null,
-    steps: steps.map(([name, offset, done], index) => ({
-      id: `${id}-${index}`, title: name, date: day(offset), done,
+    steps: steps.map(([name, offset, done, durationMinutes], index) => ({
+      id: `${id}-${index}`, title: name, date: day(offset), done, durationMinutes: durationMinutes ?? null,
     })),
   });
   return [
     assignment("demo-1", "Dissertation : le roman et le réel", "Littérature moderne", 6, [
-      ["Relire le sujet et dégager la problématique", 0, false],
-      ["Construire le plan", 1, false],
-      ["Rédiger l’introduction", 3, false],
+      ["Relire le sujet et dégager la problématique", 0, false, 45],
+      ["Construire le plan", 1, false, 60],
+      ["Rédiger l’introduction", 3, false, 45],
       ["Relire et déposer", 5, false],
     ]),
     assignment("demo-2", "Analyse filmique : le montage", "Cinéma", 10, [
       ["Revoir la séquence", 0, true],
-      ["Relever les procédés de montage", 2, false],
+      ["Relever les procédés de montage", 2, false, 30],
       ["Rédiger l’analyse", 6, false],
     ]),
     assignment("demo-3", "Commentaire de texte", "Poésie", 14, [

@@ -1,0 +1,1 @@
+ALTER TABLE "assignment_steps" ADD COLUMN "duration_minutes" integer;

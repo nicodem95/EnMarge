@@ -97,6 +97,7 @@ export const assignmentSteps = pgTable("assignment_steps", {
   title: varchar("title", { length: 200 }).notNull(),
   date: varchar("date", { length: 10 }).notNull().default(""),
   done: boolean("done").notNull().default(false),
+  durationMinutes: integer("duration_minutes"),
   position: integer("position").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [

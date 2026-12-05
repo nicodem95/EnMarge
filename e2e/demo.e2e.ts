@@ -371,7 +371,13 @@ test("garde un contraste lisible pour chaque ambiance en clair et sombre", async
           const element = document.querySelector(selector);
           if (!element) throw new Error(`Missing ${selector}`);
           const style = getComputedStyle(element);
-          return [style.color, style.backgroundColor];
+          let background = style.backgroundColor;
+          let parent = element.parentElement;
+          while (background === "rgba(0, 0, 0, 0)" && parent) {
+            background = getComputedStyle(parent).backgroundColor;
+            parent = parent.parentElement;
+          }
+          return [style.color, background];
         };
         const luminance = (color: string) => {
           const rgb = color.match(/\d+/g)?.slice(0, 3).map(Number);
@@ -386,7 +392,7 @@ test("garde un contraste lisible pour chaque ambiance en clair et sombre", async
           const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
           return (values[0] + 0.05) / (values[1] + 0.05);
         };
-        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".deadline-date", ".demo-notice"]
+        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".next-deadline-date", ".demo-notice"]
           .map((selector) => {
             const [foreground, background] = colors(selector);
             return { selector, ratio: contrast(foreground, background) };
