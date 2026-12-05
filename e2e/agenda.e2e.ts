@@ -107,8 +107,42 @@ test("modifie une durée, déplace une étape sans estimation et garde les titre
   await expect(page.getByText("Rien de planifié pour ce jour.")).toBeVisible();
 });
 
+test("compose le prochain rendu et les tâches sur mobile et ordinateur, puis ouvre la fiche", async ({ page }) => {
+  await seedWeek(page);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const card = await page.locator(".next-deadline").boundingBox();
+    const tasks = await page.locator(".day-section").boundingBox();
+    const report = await page.getByRole("button", { name: "Reporter : Lire le texte" }).boundingBox();
+    if (!card || !tasks || !report) throw new Error("Missing agenda layout elements.");
+    expect(report.width).toBeGreaterThanOrEqual(44);
+    expect(report.height).toBeGreaterThanOrEqual(44);
+    if (width === 390) expect(tasks.y).toBeGreaterThanOrEqual(card.y + card.height);
+    else {
+      expect(tasks.x).toBeGreaterThanOrEqual(card.x + card.width);
+      expect(Math.abs(tasks.y - card.y)).toBeLessThan(2);
+    }
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
+    await page.getByRole("button", { name: /mardi 8 décembre/ }).click();
+    await expect(page.locator(".day-button.today")).toHaveCount(1);
+    await expect(page.locator(".day-button.selected")).not.toHaveClass(/today/);
+    await page.getByRole("button", { name: /lundi 7 décembre/ }).click();
+  }
+  await page.locator(".next-deadline-button").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".detail-deadline")).toContainText("18h00");
+  await expect(dialog.getByRole("checkbox", { name: "Travail terminé", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "Dépôt effectué", exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Fermer" }).click();
+  await page.getByRole("button", { name: "Rendus", exact: true }).click();
+  await expect(page.locator(".assignment-card .assignment-date")).toContainText("18h00");
+  await page.getByRole("button", { name: /Dossier de littérature/ }).click();
+  await expect(dialog.getByRole("heading", { name: "Dossier de littérature", exact: true })).toBeVisible();
+});
+
 test("réordonne les étapes à la souris, au clavier et avec les boutons sans modifier leurs données", async ({ page }) => {
   test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1280, height: 1000 });
   await seedWeek(page);
   await page.getByRole("button", { name: /Lire le texte.*Dossier de littérature/ }).click();
   const dialog = page.getByRole("dialog");
@@ -122,6 +156,7 @@ test("réordonne les étapes à la souris, au clavier et avec les boutons sans m
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 15 });
   await page.mouse.up();
   await expect(rows.first().getByRole("checkbox")).toHaveAccessibleName("Revoir la séquence");
+  await expect(rows.nth(1).getByRole("checkbox")).toHaveAccessibleName("Lire le texte");
   await dialog.getByRole("button", { name: "Fermer" }).click();
   await page.reload();
   await page.getByRole("button", { name: /Lire le texte.*Dossier de littérature/ }).click();

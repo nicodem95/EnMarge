@@ -10,11 +10,11 @@ export const themeSchema = z.object({
 });
 
 export type Theme = z.infer<typeof themeSchema>;
-export const defaultTheme: Theme = themeSchema.parse({ palette: "cerise", appearance: "clair" });
+export const defaultTheme: Theme = themeSchema.parse({ palette: "cerise", appearance: "clair", custom: { accent: "#9e285a", background: "#fff5f8" } });
 export const THEME_STORAGE_KEY = "en-marge-demo-theme-v1";
 
 export const palettes: { id: Exclude<Theme["palette"], "personnalise">; name: string; description: string; colors: [string, string, string] }[] = [
-  { id: "cerise", name: "Cerise", description: "Chaleureuse et éditoriale", colors: ["#f8f5ee", "#9c2442", "#eee8f5"] },
+  { id: "cerise", name: "Cerise", description: "Rose porcelaine et framboise", colors: ["#fff5f8", "#9e285a", "#f4d6e4"] },
   { id: "lavande", name: "Lavande", description: "Douce et créative", colors: ["#f8f5fa", "#69438d", "#e7dcf3"] },
   { id: "bleu", name: "Bleu électrique", description: "Vive et lumineuse", colors: ["#f3f6fc", "#254cbc", "#dce7fa"] },
   { id: "sauge", name: "Sauge", description: "Naturelle et apaisante", colors: ["#f3f7f1", "#286247", "#dcece0"] },
@@ -52,7 +52,7 @@ function readable(color: string, backgrounds: string[], toward: "#000000" | "#ff
 export function customThemeTokens(theme: Omit<Theme, "appearance"> & { appearance: "clair" | "sombre" }): Record<string, string> {
   const { accent, background } = theme.custom;
   const dark = theme.appearance === "sombre";
-  const ink = dark ? "#f5eef1" : "#292328";
+  const ink = dark ? "#f5eef1" : "#301a2a";
   const muted = dark ? "#c9bec3" : "#655d61";
   const paper = readable(
     mix(background, dark ? "#000000" : "#ffffff", dark ? 0.8 : 0.7),
@@ -60,8 +60,8 @@ export function customThemeTokens(theme: Omit<Theme, "appearance"> & { appearanc
     dark ? "#000000" : "#ffffff",
   );
   const surface = dark ? "#272329" : "#ffffff";
-  const surfaceWarm = dark ? "#242025" : "#fffdfa";
-  const subtle = dark ? "#332d33" : "#f4f0e9";
+  const surfaceWarm = dark ? "#242025" : "#fffcfd";
+  const subtle = dark ? "#332d33" : "#f8e9f0";
   const soft = mix(accent, dark ? "#272329" : "#ffffff", dark ? 0.82 : 0.9);
   return {
     "--paper": paper,

@@ -121,7 +121,7 @@ test("coche une étape dans la semaine et permet de la reporter", async ({ page 
   const step = page.getByRole("button", { name: "Terminer : Relire le sujet et dégager la problématique" });
   await step.click();
   await expect(page.getByRole("button", { name: "Marquer à faire : Relire le sujet et dégager la problématique" })).toBeVisible();
-  await page.getByRole("button", { name: "Relire le sujet et dégager la problématique Littérature moderne · Dissertation : le roman et le réel" }).click();
+  await page.getByRole("button", { name: /Relire le sujet et dégager la problématique.*Littérature moderne · Dissertation : le roman et le réel/ }).click();
   const detail = page.getByRole("dialog");
   await expect(detail.getByRole("checkbox", { name: "Relire le sujet et dégager la problématique" })).toBeChecked();
   await detail.getByLabel("Planifier ou reporter").first().fill("2027-01-15");
@@ -422,7 +422,7 @@ test("garde un contraste lisible pour chaque ambiance en clair et sombre", async
           const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
           return (values[0] + 0.05) / (values[1] + 0.05);
         };
-        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".next-deadline-date", ".demo-notice"]
+        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".next-deadline-date", ".next-deadline-copy strong", ".next-deadline-copy small", ".day-load", ".task-duration", ".demo-notice"]
           .map((selector) => {
             const [foreground, background] = colors(selector);
             return { selector, ratio: contrast(foreground, background) };

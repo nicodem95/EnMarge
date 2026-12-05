@@ -2,6 +2,8 @@
 
 Organise tes semaines. Vis le reste.
 
+L'interface adopte une direction de carnet éditorial : rose porcelaine, sélections poudrées, framboise et prune, avec Instrument Serif pour les titres et Plus Jakarta Sans pour les informations. Le prochain rendu est mis en avant dans un aplat framboise ; les dates et les filets de marge se retrouvent dans l'agenda, les rendus et leurs fiches. Sur iPhone, les sept jours occupent deux rangées sans défilement horizontal ; sur ordinateur, la semaine tient sur une rangée et le prochain rendu accompagne les tâches en deux colonnes. Les palettes déjà choisies et les couleurs personnalisées restent disponibles.
+
 ## Premier jalon : démonstration connectée
 
 Cette première version propose une semaine et plusieurs rendus fictifs, sans emploi du temps obligatoire. Il est possible de créer et colorer des matières, puis de les sélectionner lors de la création d'un rendu ; les matières peuvent aussi être modifiées ou archivées. Il est possible de conserver des consignes et des liens, ajouter et planifier des étapes, puis distinguer travail terminé et dépôt déclaré. Le bouton « Personnaliser » propose un aperçu de l'agenda, des ambiances prédéfinies, deux couleurs au choix et un mode clair, sombre ou automatique. Le mode automatique suit les réglages de l'appareil, y compris sa programmation éventuelle ; l'application ne définit pas ses propres horaires. Les couleurs choisies sont adaptées pour préserver la lisibilité.

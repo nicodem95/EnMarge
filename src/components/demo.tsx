@@ -179,7 +179,7 @@ function SubjectForm({ subject, onSubmit, onCancel, formError, storageError, can
   );
 }
 
-function SortableStep({ id, title, index, count, disabled, onMove, children }: {
+function SortableStep({ id, title, index, count, disabled, onMove, children, actions }: {
   id: string;
   title: string;
   index: number;
@@ -187,6 +187,7 @@ function SortableStep({ id, title, index, count, disabled, onMove, children }: {
   disabled: boolean;
   onMove: (from: number, to: number) => void;
   children: React.ReactNode;
+  actions: React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
   return (
@@ -196,6 +197,7 @@ function SortableStep({ id, title, index, count, disabled, onMove, children }: {
         <span>Étape {index + 1} sur {count}</span>
         <button className="icon-button" disabled={disabled || index === 0} aria-label={`Monter l’étape ${title}`} onClick={() => onMove(index, index - 1)}><ArrowUp size={17} /></button>
         <button className="icon-button" disabled={disabled || index === count - 1} aria-label={`Descendre l’étape ${title}`} onClick={() => onMove(index, index + 1)}><ArrowDown size={17} /></button>
+        {actions}
       </div>
       {children}
     </div>
@@ -750,7 +752,7 @@ export function Demo() {
             <section className="week-card" aria-label="Sélection de la semaine">
               <div className="section-heading">
                 <div>
-                  <h1>Ma semaine<span className="week-title-dot">.</span></h1>
+                  <h1>Ma <em>semaine</em><span className="week-title-dot">.</span></h1>
                   <p className="week-range">{dateLabel(localDate(days[0]), { day: "numeric", month: "short" })} — {dateLabel(localDate(days[6]), { day: "numeric", month: "short", year: "numeric" })}</p>
                 </div>
                 <div className="week-controls">
@@ -776,10 +778,12 @@ export function Demo() {
               <p className="week-legend"><span aria-hidden="true">◆</span> Rendu à déposer · Les étapes sans durée sont indiquées</p>
             </section>
 
-            <section className="next-deadline" aria-label="Prochain rendu">
+            <div className="work-spread">
+            <section className={`next-deadline${!upcoming[0] ? " next-deadline-empty" : ""}`} aria-label="Prochain rendu">
               {upcoming[0] ? <button className="next-deadline-button" onClick={() => setActiveId(upcoming[0].id)}>
+                <span className="next-deadline-label">Prochain rendu</span>
                 <span className="next-deadline-date">{dateLabel(upcoming[0].deadline, { day: "2-digit" })}<small>{dateLabel(upcoming[0].deadline, { month: "short" })}</small></span>
-                <span className="next-deadline-copy"><small>Prochain rendu · {deadlineLabel(upcoming[0].deadline)}</small><strong>{upcoming[0].title}</strong><span>{status(upcoming[0])}</span></span>
+                <span className="next-deadline-copy"><strong>{upcoming[0].title}</strong><small>À déposer avant {upcoming[0].deadline.slice(11).replace(":", "h")}</small><span>{status(upcoming[0])}</span></span>
                 <ChevronRight size={18} aria-hidden="true" />
               </button> : <p>Aucun rendu à déposer.</p>}
             </section>
@@ -794,12 +798,12 @@ export function Demo() {
                 ) : (
                   <div className="step-list">
                     {daySteps.map(({ assignment, step }) => (
-                      <div className="step-entry" key={`${assignment.id}-${step.id}`}>
+                      <div className={`step-entry${step.done ? " step-entry-done" : ""}`} key={`${assignment.id}-${step.id}`}>
                         <div className="step-row">
                         <button className={`check-button ${step.done ? "checked" : ""}`} aria-label={`${step.done ? "Marquer à faire" : "Terminer"} : ${step.title}`} onClick={() => updateAssignment(assignment.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: !s.done } : s) }))}>{step.done && <Check size={15} />}</button>
                         <button className="step-main" onClick={() => setActiveId(assignment.id)}>
-                          <span className={step.done ? "completed" : ""}>{step.title}</span>
-                          <small><span className="subject-inline" style={subjectStyle(assignment.subject, subjects)}>{assignment.subject || "Rendu"}</span> · {assignment.title}{step.durationMinutes ? ` · ${formatDuration(step.durationMinutes)}` : " · Sans durée"}</small>
+                          <span className="step-title-line"><span className={step.done ? "completed" : ""}>{step.title}</span><span className="task-duration">{step.durationMinutes ? formatDuration(step.durationMinutes) : "Sans durée"}</span></span>
+                          <small><span className="subject-inline" style={subjectStyle(assignment.subject, subjects)}>{assignment.subject || "Rendu"}</span> · {assignment.title}</small>
                         </button>
                         </div>
                         <div className="reschedule">
@@ -812,7 +816,7 @@ export function Demo() {
                               } : item))) setRescheduling(null);
                             }} /></label>
                             <button className="text-button" onClick={() => setRescheduling(null)}>Annuler</button>
-                          </> : <button className="text-button" aria-label={`Reporter : ${step.title}`} onClick={() => setRescheduling({ assignmentId: assignment.id, stepId: step.id })}>Déplacer</button>}
+                          </> : <button className="text-button" aria-label={`Reporter : ${step.title}`} title="Déplacer cette étape" onClick={() => setRescheduling({ assignmentId: assignment.id, stepId: step.id })}><CalendarDays size={17} aria-hidden="true" /><span className="sr-only">Déplacer</span></button>}
                         </div>
                       </div>
                     ))}
@@ -837,19 +841,22 @@ export function Demo() {
                 )}
               </section>
             </div>
+            </div>
           </>
         ) : tab === "rendus" ? (
           <section className="assignments-section">
-            <p className="eyebrow">TOUT AU MÊME ENDROIT</p>
             <h1>Mes <em>rendus.</em></h1>
             <p className="muted">Les sujets, les étapes et les dates qui comptent.</p>
             <div className="assignment-list">
               {[...assignments].sort((a, b) => a.deadline.localeCompare(b.deadline)).map((item) => (
                 <button className="assignment-card" key={item.id} onClick={() => setActiveId(item.id)}>
-                  <span className="card-top"><span className="subject-pill" style={subjectStyle(item.subject, subjects)}>{item.subject || "Sans matière"}</span><span>{deadlineLabel(item.deadline)}</span></span>
+                  <span className="assignment-date"><strong>{dateLabel(item.deadline, { day: "2-digit" })}</strong><span>{dateLabel(item.deadline, { month: "short" })}</span><small>{item.deadline.slice(11).replace(":", "h")}</small></span>
+                  <span className="assignment-copy">
+                  <span className="card-top"><span className="subject-pill" style={subjectStyle(item.subject, subjects)}>{item.subject || "Sans matière"}</span></span>
                   <strong>{item.title}</strong>
                   {deadlineWarning(item, today) && <span className="deadline-warning">{deadlineWarning(item, today)}</span>}
                   <span className="card-bottom"><span>{status(item)}</span><ChevronRight size={18} /></span>
+                  </span>
                 </button>
               ))}
             </div>
@@ -889,7 +896,7 @@ export function Demo() {
               />
             )}
             {subjects.length === 0 ? (
-              <div className="empty-card"><span>✳</span><p>Aucune matière pour le moment.</p><small>Ajoute une matière pour la choisir lors de la création d’un rendu.</small></div>
+              <div className="empty-card"><p>Aucune matière pour le moment.</p><small>Ajoute une matière pour la choisir lors de la création d’un rendu.</small></div>
             ) : (
               <div className="subject-list">
                 {[...subjects].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, "fr")).map((subject) => (
@@ -1030,7 +1037,12 @@ export function Demo() {
           <Dialog.Overlay className="overlay" />
           {active && <Dialog.Content className="sheet" onEscapeKeyDown={(event) => { if (sortingStep) event.preventDefault(); }}>
             <div className="sheet-heading"><div><p className="eyebrow"><span className="subject-inline" style={subjectStyle(active.subject, subjects)}>{active.subject || "RENDU"}</span></p><Dialog.Title>{active.title}</Dialog.Title></div><Dialog.Close className="icon-button" aria-label="Fermer"><X size={20} /></Dialog.Close></div>
-            <Dialog.Description className="sheet-description">À rendre le {deadlineLabel(active.deadline)} · {status(active)}</Dialog.Description>
+            <Dialog.Description asChild>
+              <div className="detail-deadline">
+                <span className="assignment-date"><strong>{dateLabel(active.deadline, { day: "2-digit" })}</strong><span>{dateLabel(active.deadline, { month: "short" })}</span></span>
+                <span><strong>À rendre le {deadlineLabel(active.deadline)}</strong><small>{status(active)}</small></span>
+              </div>
+            </Dialog.Description>
             {editing ? (
               <AssignmentForm assignment={active} subjects={subjects} onSubmit={(event) => saveAssignment(event, active)} formError={formError} storageError={storageError} onCancel={() => { setEditing(false); setFormError(""); }} onCreateSubject={(event) => saveSubject(event, true)} subjectError={subjectError} />
             ) : <>
@@ -1070,7 +1082,14 @@ export function Demo() {
             <SortableContext items={active.steps.map((step) => step.id)} strategy={verticalListSortingStrategy}>
             <div className="detail-steps">
               {active.steps.map((step, index) => (
-                <SortableStep key={step.id} id={step.id} title={step.title} index={index} count={active.steps.length} disabled={editingStep !== null} onMove={reorderSteps}>
+                <SortableStep key={step.id} id={step.id} title={step.title} index={index} count={active.steps.length} disabled={editingStep !== null} onMove={reorderSteps} actions={<>
+                  <button className="icon-button" aria-label={`Modifier l’étape ${step.title}`} onClick={() => { setEditingStep(step.id); setStepError(""); }}><Pencil size={17} /></button>
+                  <button className="icon-button" aria-label={`Supprimer l’étape ${step.title}`} onClick={() => {
+                    if (window.confirm(`Supprimer l’étape « ${step.title} » ?`)) {
+                      updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.filter((entry) => entry.id !== step.id) }));
+                    }
+                  }}><Trash2 size={17} /></button>
+                </>}>
                   {editingStep === step.id ? (
                     <form className="step-edit" onSubmit={(event) => {
                       event.preventDefault();
@@ -1098,12 +1117,6 @@ export function Demo() {
                   ) : <>
                   <div className="step-heading">
                   <label className="step-check"><input type="checkbox" checked={step.done} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: event.target.checked } : s) }))} /><span className={step.done ? "completed" : ""}>{step.title}</span></label>
-                  <button className="icon-button" aria-label={`Modifier l’étape ${step.title}`} onClick={() => { setEditingStep(step.id); setStepError(""); }}><Pencil size={17} /></button>
-                  <button className="icon-button" aria-label={`Supprimer l’étape ${step.title}`} onClick={() => {
-                    if (window.confirm(`Supprimer l’étape « ${step.title} » ?`)) {
-                      updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.filter((entry) => entry.id !== step.id) }));
-                    }
-                  }}><Trash2 size={17} /></button>
                   </div>
                   <label className="date-field">Planifier ou reporter <input type="date" value={step.date} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, date: event.target.value } : s) }))} /></label>
                   <p className="step-duration">{step.durationMinutes ? formatDuration(step.durationMinutes) : "Sans durée estimée"}</p>
