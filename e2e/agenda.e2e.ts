@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
 
 async function seedWeek(page: Page, longTitle = false) {
   await page.clock.setFixedTime(new Date(2026, 11, 7, 9));
@@ -31,6 +33,171 @@ async function seedWeek(page: Page, longTitle = false) {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
 }
+
+test("équilibre 2 h et 30 min, compte une étape sans durée et conserve le report connecté entre semaines", async ({ page, context, baseURL }) => {
+  test.setTimeout(120_000);
+  const databaseUrl = process.env.AUTH_TEST_DATABASE_URL;
+  test.skip(!databaseUrl, "Nécessite une base de test isolée.");
+  if (!databaseUrl || !baseURL) throw new Error("Missing isolated test environment.");
+  if (databaseUrl !== process.env.DATABASE_URL) throw new Error("Browser and account fixtures must use the same isolated database.");
+  const pool = new Pool({ connectionString: databaseUrl });
+  const userId = randomUUID();
+  const token = randomUUID();
+  const title = "Devoir avec échéance fixe";
+  const deadline = "2026-12-20T19:10";
+  try {
+    await pool.query("insert into users (id,name) values ($1,$2)", [userId, "Compte de test"]);
+    await pool.query("insert into sessions (session_token,user_id,expires) values ($1,$2,now()+interval '1 day')", [token, userId]);
+    await context.addCookies([{ name: "authjs.session-token", value: token, url: baseURL }]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.setFixedTime(new Date(2026, 11, 7, 9));
+    await page.goto("/");
+    await page.getByRole("dialog", { name: "Ajoute ta première matière" }).getByRole("button", { name: "Plus tard", exact: true }).last().click();
+    await page.getByRole("button", { name: "Ajouter un rendu" }).click();
+    await page.getByLabel("Titre du rendu").fill(title);
+    await page.getByLabel("Date et heure limites").fill(deadline);
+    await page.getByRole("button", { name: "Créer le rendu" }).click();
+    const detail = page.getByRole("dialog", { name: title });
+    for (const step of [
+      { title: "Lire le texte", minutes: 75, date: "2026-12-07" },
+      { title: "Revoir la séquence", minutes: 45, date: "2026-12-07" },
+      { title: "Préparer le plan", minutes: 30, date: "2026-12-08" },
+    ]) {
+      await detail.getByLabel("Nouvelle étape").fill(step.title);
+      await detail.locator(".add-step").getByLabel("Durée estimée").selectOption(step.minutes === 75 ? "custom" : String(step.minutes));
+      if (step.minutes === 75) await detail.getByLabel("Autre durée (min)").fill("75");
+      await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+      await detail.locator(".detail-step").filter({ has: page.getByRole("checkbox", { name: step.title, exact: true }) }).getByLabel("Planifier ou reporter").fill(step.date);
+      await expect(page.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
+    }
+    await detail.getByRole("button", { name: "Fermer", exact: true }).click();
+    await page.getByRole("button", { name: "Agenda", exact: true }).click();
+    const days = page.locator(".day-button");
+    const summary = page.locator(".day-summary");
+    await expect(days.nth(0).locator(".day-load")).toHaveText("2 h");
+    await expect(days.nth(1).locator(".day-load")).toHaveText("30 min");
+    await expect(summary).toHaveText("2 h");
+    const report = page.getByRole("button", { name: "Reporter : Revoir la séquence" });
+    await expect(report).toHaveText("Reporter");
+    const box = await report.boundingBox();
+    if (!box) throw new Error("Report action missing.");
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await report.click();
+    await page.getByLabel("Nouvelle date").fill("2026-12-08");
+    await expect(days.nth(0).locator(".day-load")).toHaveText("1 h 15");
+    await expect(days.nth(1).locator(".day-load")).toHaveText("1 h 15");
+    await expect(summary).toHaveText("1 h 15");
+    await expect(page.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
+    await page.locator(".next-deadline-button").click();
+    await detail.getByRole("button", { name: "Modifier le rendu", exact: true }).click();
+    await expect(detail.getByLabel("Date et heure limites")).toHaveValue(deadline);
+    await detail.getByRole("button", { name: "Annuler", exact: true }).click();
+    await detail.getByLabel("Nouvelle étape").fill("Vérifier les références");
+    await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
+    await detail.locator(".detail-step").filter({ has: page.getByRole("checkbox", { name: "Vérifier les références", exact: true }) }).getByLabel("Planifier ou reporter").fill("2026-12-09");
+    await expect(page.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
+    await detail.getByRole("button", { name: "Fermer", exact: true }).click();
+    await days.nth(2).click();
+    await expect(days.nth(2).locator(".day-load")).toHaveText("1 étape sans durée");
+    await expect(summary).toHaveText("1 étape sans durée");
+    await page.getByRole("button", { name: "Terminer : Vérifier les références" }).click();
+    await expect(summary).toHaveText("Libre");
+    await expect(days.nth(2).locator(".day-load")).toHaveText("Libre");
+    await expect(page.locator(".step-entry-done")).toContainText("Vérifier les références");
+    await page.getByRole("button", { name: "Marquer à faire : Vérifier les références" }).click();
+    await expect(summary).toHaveText("1 étape sans durée");
+    await days.nth(1).click();
+    await report.click();
+    await page.getByLabel("Nouvelle date").fill("2026-12-14");
+    await expect(days.nth(1).locator(".day-load")).toHaveText("30 min");
+    await expect(page.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Semaine suivante" }).click();
+    await days.nth(0).click();
+    await expect(days.nth(0).locator(".day-load")).toHaveText("45 min");
+    await expect(summary).toHaveText("45 min");
+    await expect(report).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Connectée à Compte de test", { exact: false })).toBeVisible();
+    await page.getByRole("button", { name: "Semaine suivante" }).click();
+    await days.nth(0).click();
+    await expect(summary).toHaveText("45 min");
+    const state = (await (await context.request.get("/api/demo-state")).json()).state;
+    expect(state.assignments[0].deadline).toBe(deadline);
+    expect(state.assignments[0].steps.find((step: { title: string }) => step.title === "Revoir la séquence")).toMatchObject({
+      date: "2026-12-14", durationMinutes: 45, done: false,
+    });
+    const movedStep = state.assignments[0].steps.find((step: { title: string }) => step.title === "Revoir la séquence");
+    const change = { assignmentId: state.assignments[0].id, stepId: movedStep.id, previousDate: "2026-12-08", date: "2026-12-15" };
+    const headers = { Origin: new URL(baseURL).origin };
+    expect((await context.request.patch("/api/demo-state", { headers, data: change })).status()).toBe(409);
+    expect((await context.request.patch("/api/demo-state", { headers, data: { ...change, date: "2026-02-30" } })).status()).toBe(400);
+    expect((await context.request.put("/api/demo-state", {
+      headers: { ...headers, "X-En-Marge-Session": randomUUID() }, data: state,
+    })).status()).toBe(409);
+    expect((await (await context.request.get("/api/demo-state")).json()).state).toEqual(state);
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  } finally {
+    await pool.query("delete from demo_sessions where user_id=$1", [userId]);
+    await pool.query("delete from users where id=$1", [userId]);
+    await pool.end();
+  }
+});
+
+test("rétablit la charge et la date après un report hors connexion, puis permet de réessayer", async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedWeek(page);
+  const initial = (await (await context.request.get("/api/demo-state")).json()).state;
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Reporter : Revoir la séquence" }).click();
+  await page.getByLabel("Nouvelle date").fill("2026-12-08");
+  await expect(page.getByRole("alert").filter({ hasText: "Le report n’a pas pu être confirmé" })).toBeVisible();
+  await expect(page.locator(".day-button").nth(0).locator(".day-load")).toHaveText("1 h 40");
+  await expect(page.locator(".day-button").nth(1).locator(".day-load")).toHaveText("20 min");
+  await expect(page.locator(".day-summary")).toHaveText("1 h 40");
+  await expect(page.getByLabel("Nouvelle date")).toHaveValue("2026-12-07");
+  await context.setOffline(false);
+  expect((await (await context.request.get("/api/demo-state")).json()).state).toEqual(initial);
+  await page.reload();
+  await expect(page.locator(".day-summary")).toHaveText("1 h 40");
+  await page.getByRole("button", { name: "Reporter : Revoir la séquence" }).click();
+  await page.getByLabel("Nouvelle date").fill("2026-12-08");
+  await expect(page.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".day-summary")).toHaveText("1 h");
+  await page.locator(".day-button").nth(1).click();
+  await expect(page.locator(".day-summary")).toHaveText("1 h");
+  const after = (await (await context.request.get("/api/demo-state")).json()).state.assignments[0];
+  expect(after.deadline).toBe(initial.assignments[0].deadline);
+  expect(after.steps.find((step: { id: string }) => step.id === "b")).toMatchObject({ date: "2026-12-08", durationMinutes: 40, done: false });
+});
+
+test("synchronise les modifications antérieures sans rejouer une ancienne sauvegarde après le report", async ({ page, context }) => {
+  await seedWeek(page);
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Terminer : Lire le texte" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Enregistrement en base impossible" })).toBeVisible();
+  await page.evaluate(() => {
+    const snapshot = localStorage.getItem("en-marge-demo-v2");
+    if (!snapshot) throw new Error("Missing pending local changes.");
+    localStorage.setItem("en-marge-demo-pending-local", snapshot);
+  });
+  await page.getByRole("button", { name: "Reporter : Revoir la séquence" }).click();
+  await page.getByLabel("Nouvelle date").fill("2026-12-08");
+  await expect(page.getByRole("alert").filter({ hasText: "Le report n’a pas pu être confirmé" })).toBeVisible();
+  await expect(page.locator(".day-summary")).toHaveText("40 min");
+  await expect(page.getByRole("button", { name: "Marquer à faire : Lire le texte" })).toBeVisible();
+  await context.setOffline(false);
+  await page.getByLabel("Nouvelle date").fill("2026-12-08");
+  await expect(page.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".day-summary")).toHaveText("Libre");
+  await page.locator(".day-button").nth(1).click();
+  await expect(page.locator(".day-summary")).toHaveText("1 h");
+  const state = (await (await context.request.get("/api/demo-state")).json()).state;
+  expect(state.assignments[0].steps[0].done).toBe(true);
+  expect(state.assignments[0].steps[1]).toMatchObject({ date: "2026-12-08", durationMinutes: 40, done: false });
+});
 
 test("affiche la semaine, propose un déplacement et conserve les nouvelles charges", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -65,6 +232,7 @@ test("affiche la semaine, propose un déplacement et conserve les nouvelles char
   await suggestion.getByRole("button", { name: "Confirmer le déplacement" }).click();
   await expect(days.nth(0)).toContainText("1 h");
   await expect(days.nth(1)).toContainText("1 h");
+  await expect(page.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
   await expect(days.nth(1)).toContainText("1 h");
@@ -95,6 +263,7 @@ test("modifie une durée, déplace une étape sans estimation et garde les titre
   await dialog.getByRole("button", { name: "Ajouter l’étape" }).click();
   await dialog.getByRole("button", { name: "Fermer" }).click();
   await page.reload();
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
   const restored = await (await page.request.get("/api/demo-state")).json();
   expect(restored.state.assignments[0].steps[0].durationMinutes).toBe(75);
   expect(restored.state.assignments[0].steps.find((step: { title: string }) => step.title === "Nouvelle étape estimée").durationMinutes).toBe(30);

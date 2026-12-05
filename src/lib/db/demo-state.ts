@@ -1,10 +1,34 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, eq, gt, isNull, lt, sql } from "drizzle-orm";
-import { demoStateSchema, type Assignment, type Subject } from "@/lib/demo";
+import { demoStateSchema, reportStepSchema, type Assignment, type Subject } from "@/lib/demo";
 import { getDatabase } from "./index";
 import { assignmentSteps, assignments, demoSessions, subjects } from "./schema";
 
 export const demoSessionMaxAge = 60 * 60 * 24 * 90;
+
+export async function reportStepDate(sessionId: string, input: unknown, userId: string | null) {
+  const change = reportStepSchema.parse(input);
+  const now = new Date();
+  return getDatabase().transaction(async (tx) => {
+    const [session] = await tx.select({ id: demoSessions.id }).from(demoSessions).where(and(
+      eq(demoSessions.id, sessionId),
+      userId ? eq(demoSessions.userId, userId) : isNull(demoSessions.userId),
+      gt(demoSessions.expiresAt, now),
+    )).for("update").limit(1);
+    if (!session) return false;
+    const rows = await tx.update(assignmentSteps).set({ date: change.date }).where(and(
+      eq(assignmentSteps.demoSessionId, sessionId),
+      eq(assignmentSteps.assignmentId, change.assignmentId),
+      eq(assignmentSteps.id, change.stepId),
+      eq(assignmentSteps.date, change.previousDate),
+    )).returning({ id: assignmentSteps.id });
+    if (!rows.length) return false;
+    await tx.update(demoSessions).set({
+      updatedAt: now, expiresAt: new Date(now.getTime() + demoSessionMaxAge * 1000),
+    }).where(eq(demoSessions.id, sessionId));
+    return true;
+  });
+}
 
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");

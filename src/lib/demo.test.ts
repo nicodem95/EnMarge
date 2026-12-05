@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, assignmentSchema, dayLoad, deadlineWarning, demoAssignments, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema, suggestMove } from "./demo";
+import { addDays, assignmentSchema, dayLoad, deadlineWarning, demoAssignments, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, reportStepSchema, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema, suggestMove } from "./demo";
 
 describe("démonstration", () => {
   it("crée plusieurs rendus valides sur trois semaines, sans cours", () => {
@@ -61,6 +61,16 @@ describe("démonstration", () => {
     expect(stepSchema.safeParse({ ...assignment.steps[1], durationMinutes: 0 }).success).toBe(false);
     expect(formatLoad(dayLoad([assignment], "2026-12-07"))).toBe("45 min + 1 étape sans durée");
     expect(formatLoad(dayLoad([assignment], "2026-12-08"))).toBe("Libre");
+    const unknownOnly = { ...assignment, steps: [assignment.steps[1]] };
+    expect(formatLoad(dayLoad([unknownOnly], "2026-12-07"))).toBe("1 étape sans durée");
+    expect(formatLoad(dayLoad([{ ...unknownOnly, steps: [{ ...unknownOnly.steps[0], done: true }] }], "2026-12-07"))).toBe("Libre");
+  });
+
+  it("refuse une date de report impossible et autorise une déplanification explicite", () => {
+    const report = { assignmentId: "a", stepId: "b", previousDate: "2026-12-07", date: "2026-12-08" };
+    expect(reportStepSchema.safeParse(report).success).toBe(true);
+    expect(reportStepSchema.safeParse({ ...report, date: "2026-02-30" }).success).toBe(false);
+    expect(reportStepSchema.safeParse({ ...report, date: "" }).success).toBe(true);
   });
 
   it("ne suggère qu’un déplacement utile, futur, avant le rendu et respectant l’ordre", () => {

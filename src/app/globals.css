@@ -186,13 +186,13 @@ a { color: var(--accent-text); }
 .step-list { margin: 12px 0 0; border-left: 2px solid var(--accent-text); padding-left: 8px; background: var(--surface); }
 .step-row { display: flex; align-items: center; gap: 4px; padding: 4px 0; }
 .step-entry + .step-entry { border-top: 1px solid var(--line); }
-.step-entry { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; column-gap: 4px; }
+.step-entry { display: grid; grid-template-columns: minmax(0, 1fr) 64px; align-items: center; column-gap: 4px; }
 .step-entry .step-row { min-width: 0; }
 .step-entry-done { background: var(--subtle); }
 .reschedule { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 0; }
 .reschedule:has(input) { grid-column: 1 / -1; padding: 8px; }
 .reschedule > .text-button:not(:only-child) { font-size: 11px; }
-.reschedule > .text-button:only-child { width: 44px; overflow-wrap: anywhere; font-size: 10px; justify-content: center; }
+.reschedule > .text-button:only-child { width: 64px; overflow-wrap: anywhere; font-size: 10px; justify-content: center; flex-direction: column; gap: 3px; }
 .reschedule .date-field { margin: 0; flex: 1 1 190px; }
 .reschedule .date-field input { min-width: 0; }
 .check-button { width: 44px; height: 44px; flex: 0 0 44px; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; color: white; position: relative; }

@@ -69,6 +69,17 @@ export type DemoState = z.infer<typeof demoStateSchema>;
 export type Subject = z.infer<typeof subjectSchema>;
 export type Step = z.infer<typeof stepSchema>;
 
+export const reportStepSchema = z.object({
+  assignmentId: z.string().min(1),
+  stepId: z.string().min(1),
+  previousDate: stepSchema.shape.date,
+  date: stepSchema.shape.date.refine((value) => {
+    if (!value) return true;
+    const date = new Date(`${value}T12:00:00`);
+    return Number.isFinite(date.getTime()) && localDate(date) === value;
+  }, "Choisis une date valide."),
+});
+
 const subjectColors = ["#8c3158", "#315b8a", "#3f765a", "#9c5c20", "#69438d"];
 
 export function subjectsForAssignments(assignments: Assignment[]): Subject[] {

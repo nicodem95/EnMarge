@@ -43,6 +43,7 @@ test("crée et planifie un rendu sans cours, puis distingue fin et dépôt", asy
   await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
   await expect(detail.getByLabel("Nouvelle étape")).toHaveValue("");
   await detail.getByLabel("Planifier ou reporter").fill("2027-01-15");
+  await expect(detail.getByRole("status").filter({ hasText: "Enregistrement du report" })).toHaveCount(0);
   await detail.getByLabel("Nouvelle étape").fill("Vérifier les références");
   await detail.getByLabel("Nouvelle étape").press("Enter");
   await expect(detail.getByRole("checkbox", { name: "Vérifier les références", exact: true })).toBeVisible();

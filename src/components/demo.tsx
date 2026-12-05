@@ -8,7 +8,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpen, CalendarDays, Chec
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { signIn, signOut as authSignOut } from "next-auth/react";
 import { z } from "zod";
-import { addDays, assignmentSchema, assignmentsSchema, dayLoad, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, formatDuration, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, suggestMove, type Assignment, type DemoState, type Subject } from "@/lib/demo";
+import { addDays, assignmentSchema, assignmentsSchema, dayLoad, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, formatDuration, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, reportStepSchema, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, suggestMove, type Assignment, type DemoState, type Subject } from "@/lib/demo";
 import { customThemeTokens, defaultTheme, palettes, themeSchema, THEME_STORAGE_KEY, type Theme } from "@/lib/theme";
 import { PwaProfile, PwaSupport } from "@/components/pwa";
 
@@ -219,6 +219,9 @@ export function Demo() {
   const [sortingStep, setSortingStep] = useState(false);
   const [durationFormKey, setDurationFormKey] = useState(0);
   const [rescheduling, setRescheduling] = useState<{ assignmentId: string; stepId: string } | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState("");
+  const reportPending = useRef(false);
   const [stepError, setStepError] = useState("");
   const [proposal, setProposal] = useState<ReturnType<typeof proposeStepDates> | null>(null);
   const [proposalError, setProposalError] = useState("");
@@ -500,6 +503,10 @@ export function Demo() {
   }
 
   function save(next: Assignment[], nextSubjects: Subject[] = subjects ?? []): boolean {
+    if (reportPending.current) {
+      setReportError("Un report est en cours d’enregistrement. Patiente avant de modifier le planning.");
+      return false;
+    }
     const state = { assignments: next, subjects: nextSubjects };
     const syncId = crypto.randomUUID();
     try {
@@ -551,6 +558,83 @@ export function Demo() {
     setProposal(null);
     setProposalError("");
     return true;
+  }
+
+  function reportStep(assignmentId: string, stepId: string, date: string) {
+    const step = assignments?.find((item) => item.id === assignmentId)?.steps.find((item) => item.id === stepId);
+    const parsed = reportStepSchema.safeParse({ assignmentId, stepId, previousDate: step?.date, date });
+    if (!assignments || !subjects || !parsed.success) {
+      setReportError("Impossible de reporter cette étape. Vérifie la date et recharge le planning si nécessaire.");
+      return;
+    }
+    if (reportPending.current) {
+      setReportError("Un report est déjà en cours. Patiente avant de réessayer.");
+      return;
+    }
+    if (date === parsed.data.previousDate) {
+      setRescheduling(null);
+      return;
+    }
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) {
+      setReportError("Le report nécessite une connexion au serveur. Recharge le planning puis réessaie.");
+      return;
+    }
+    const previous = { assignments, subjects };
+    const next = { ...previous, assignments: assignments.map((item) => item.id === assignmentId ? {
+      ...item, steps: item.steps.map((entry) => entry.id === stepId ? { ...entry, date } : entry),
+    } : item) };
+    const localSnapshot = (state: DemoState) => JSON.stringify({
+      ...state, sessionId: sessionIdRef.current, ownerId: ownerIdRef.current,
+    });
+    reportPending.current = true;
+    setReportBusy(true);
+    setReportError("");
+    setAssignments(next.assignments);
+    let conflict = false;
+    databaseWriteQueue.current = databaseWriteQueue.current.then(async () => {
+      // Flush earlier offline edits before confirming a date-only change.
+      const stored = parseLocalDemoSnapshot(localStorage.getItem(STORAGE_KEY));
+      if (stored && (stored.sessionId !== sessionId || stored.ownerId !== ownerIdRef.current)) {
+        conflict = true;
+        throw new Error("The local session has changed.");
+      }
+      const headers = { "Content-Type": "application/json", "X-En-Marge-Session": sessionId };
+      if (stored?.syncId) {
+        const response = await fetch("/api/demo-state", {
+          method: "PUT", headers, body: JSON.stringify(previous),
+        });
+        conflict = response.status === 409;
+        if (!response.ok) throw new Error("Pending changes could not be saved.");
+        localStorage.setItem(STORAGE_KEY, localSnapshot(previous));
+      }
+      const backup = parseLocalDemoSnapshot(localStorage.getItem(PENDING_LOCAL_KEY));
+      if (backup?.sessionId === sessionId && backup.ownerId === ownerIdRef.current) {
+        localStorage.removeItem(PENDING_LOCAL_KEY);
+      }
+      const response = await fetch("/api/demo-state", {
+        method: "PATCH", headers, body: JSON.stringify(parsed.data),
+      });
+      conflict = response.status === 409;
+      if (!response.ok) throw new Error("Step report could not be confirmed.");
+      try {
+        localStorage.setItem(STORAGE_KEY, localSnapshot(next));
+        setStorageError("");
+      } catch {
+        setStorageError("Report enregistré en base, mais la copie locale n’a pas pu être actualisée. Recharge avant de continuer.");
+      }
+      setRescheduling(null);
+      setReportError("");
+      setDatabaseError("");
+    }).catch(() => {
+      setAssignments(previous.assignments);
+      setReportError(conflict
+        ? "L’étape a changé sur le serveur. Le planning précédent est rétabli sur cet appareil ; recharge avant de réessayer."
+        : "Le report n’a pas pu être confirmé. Le planning précédent est rétabli sur cet appareil. Vérifie la connexion et réessaie.");
+    }).finally(() => {
+      reportPending.current = false;
+      setReportBusy(false);
+    });
   }
 
   async function signInWithGoogle() {
@@ -764,6 +848,8 @@ export function Demo() {
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
         {databaseError && <p className="error-banner" role="alert">{databaseError}</p>}
         {authError && <p className="error-banner" role="alert">{authError}</p>}
+        {reportError && <p className="error-banner" role="alert">{reportError}</p>}
+        {reportBusy && <p className="muted" role="status">Enregistrement du report…</p>}
         <PwaSupport />
 
         {tab === "agenda" ? (
@@ -789,7 +875,7 @@ export function Demo() {
                     <button key={key} className={`day-button ${selected === key ? "selected" : ""} ${isToday ? "today" : ""}`} onClick={() => setSelected(key)} aria-pressed={selected === key} aria-current={isToday ? "date" : undefined} aria-label={`${dateLabel(key, { weekday: "long", day: "numeric", month: "long" })}, ${load.count} étape${load.count > 1 ? "s" : ""} à faire, ${formatLoad(load)}${hasDeadline ? ", rendu à déposer" : ""}${isToday ? ", aujourd’hui" : ""}`}>
                       <span className="day-top"><span>{dateLabel(key, { weekday: "short" }).replace(".", "")}</span><strong>{day.getDate()}</strong>{hasDeadline && <span className="deadline-mark" aria-hidden="true">◆</span>}</span>
                       <span className="load-bars" aria-hidden="true">{[1, 2, 3].map((level) => <i key={level} className={load.count && (load.minutes >= level * 30 || (level === 1 && load.unestimated)) ? "filled" : ""} />)}</span>
-                      <span className="day-load">{load.minutes ? formatDuration(load.minutes) : !load.unestimated ? "Libre" : ""}{load.unestimated > 0 && `${load.minutes ? " + " : ""}${load.unestimated} étape${load.unestimated > 1 ? "s" : ""} sans durée`}</span>
+                      <span className="day-load">{formatLoad(load)}</span>
                     </button>
                   );
                 })}
@@ -819,7 +905,7 @@ export function Demo() {
                     {daySteps.map(({ assignment, step }) => (
                       <div className={`step-entry${step.done ? " step-entry-done" : ""}`} key={`${assignment.id}-${step.id}`}>
                         <div className="step-row">
-                        <button className={`check-button ${step.done ? "checked" : ""}`} aria-label={`${step.done ? "Marquer à faire" : "Terminer"} : ${step.title}`} onClick={() => updateAssignment(assignment.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: !s.done } : s) }))}>{step.done && <Check size={15} />}</button>
+                        <button className={`check-button ${step.done ? "checked" : ""}`} disabled={reportBusy} aria-label={`${step.done ? "Marquer à faire" : "Terminer"} : ${step.title}`} onClick={() => updateAssignment(assignment.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: !s.done } : s) }))}>{step.done && <Check size={15} />}</button>
                         <button className="step-main" onClick={() => setActiveId(assignment.id)}>
                           <span className="step-title-line"><span className={step.done ? "completed" : ""}>{step.title}</span><span className="task-duration">{step.durationMinutes ? formatDuration(step.durationMinutes) : "Sans durée"}</span></span>
                           <small><span className="subject-inline" style={subjectStyle(assignment.subject, subjects)}>{assignment.subject || "Rendu"}</span> · {assignment.title}</small>
@@ -827,15 +913,13 @@ export function Demo() {
                         </div>
                         <div className="reschedule">
                           {rescheduling?.assignmentId === assignment.id && rescheduling.stepId === step.id ? <>
-                            <label className="date-field">Nouvelle date <input type="date" value={step.date} onChange={(event) => {
+                            <label className="date-field">Nouvelle date <input type="date" value={step.date} disabled={reportBusy} onChange={(event) => {
                               const date = event.target.value;
-                              if (!date) return;
-                              if (save(assignments.map((item) => item.id === assignment.id ? {
-                                ...item, steps: item.steps.map((entry) => entry.id === step.id ? { ...entry, date } : entry),
-                              } : item))) setRescheduling(null);
+                              if (!date) { setReportError("Choisis une nouvelle date pour reporter l’étape."); return; }
+                              reportStep(assignment.id, step.id, date);
                             }} /></label>
                             <button className="text-button" onClick={() => setRescheduling(null)}>Annuler</button>
-                          </> : <button className="text-button" aria-label={`Reporter : ${step.title}`} title="Déplacer cette étape" onClick={() => setRescheduling({ assignmentId: assignment.id, stepId: step.id })}><CalendarDays size={17} aria-hidden="true" /><span className="sr-only">Déplacer</span></button>}
+                          </> : <button className="text-button" disabled={reportBusy} aria-label={`Reporter : ${step.title}`} title="Reporter cette étape" onClick={() => setRescheduling({ assignmentId: assignment.id, stepId: step.id })}><CalendarDays size={17} aria-hidden="true" /><span>Reporter</span></button>}
                         </div>
                       </div>
                     ))}
@@ -852,9 +936,7 @@ export function Demo() {
                         setDatabaseError("La suggestion a changé. Vérifie les dates avant de déplacer l’étape.");
                         return;
                       }
-                      updateAssignment(suggestion.assignmentId, (item) => ({
-                        ...item, steps: item.steps.map((step) => step.id === suggestion.stepId ? { ...step, date: suggestion.date } : step),
-                      }));
+                      reportStep(suggestion.assignmentId, suggestion.stepId, suggestion.date);
                     }}>Confirmer le déplacement</button>
                   </aside>
                 )}
@@ -1063,6 +1145,8 @@ export function Demo() {
                 <span><strong>À rendre le {deadlineLabel(active.deadline)}</strong><small>{status(active)}</small></span>
               </div>
             </Dialog.Description>
+            {reportError && <p className="form-error" role="alert">{reportError}</p>}
+            {reportBusy && <p className="muted" role="status">Enregistrement du report…</p>}
             {editing ? (
               <AssignmentForm assignment={active} subjects={subjects} onSubmit={(event) => saveAssignment(event, active)} formError={formError} storageError={storageError} onCancel={() => { setEditing(false); setFormError(""); }} onCreateSubject={(event) => saveSubject(event, true)} subjectError={subjectError} />
             ) : <>
@@ -1136,9 +1220,9 @@ export function Demo() {
                     </form>
                   ) : <>
                   <div className="step-heading">
-                  <label className="step-check"><input type="checkbox" checked={step.done} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: event.target.checked } : s) }))} /><span className={step.done ? "completed" : ""}>{step.title}</span></label>
+                  <label className="step-check"><input type="checkbox" disabled={reportBusy} checked={step.done} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, done: event.target.checked } : s) }))} /><span className={step.done ? "completed" : ""}>{step.title}</span></label>
                   </div>
-                  <label className="date-field">Planifier ou reporter <input type="date" value={step.date} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, steps: item.steps.map((s) => s.id === step.id ? { ...s, date: event.target.value } : s) }))} /></label>
+                  <label className="date-field">Planifier ou reporter <input type="date" value={step.date} disabled={reportBusy} onChange={(event) => reportStep(active.id, step.id, event.target.value)} /></label>
                   <p className="step-duration">{step.durationMinutes ? formatDuration(step.durationMinutes) : "Sans durée estimée"}</p>
                   </>}
                 </SortableStep>
@@ -1168,7 +1252,7 @@ export function Demo() {
               </label>
               <DurationFields key={durationFormKey} />
               {stepError && !editingStep && <p className="form-error" role="alert">{stepError}</p>}
-              <button type="submit" className="primary-button">Ajouter l’étape</button>
+              <button type="submit" className="primary-button" disabled={reportBusy}>Ajouter l’étape</button>
             </form>
             {active.steps.some((step) => !step.done && !step.date) && !active.finished && !active.submittedAt && (
               <div className="planning-assist">
@@ -1211,8 +1295,8 @@ export function Demo() {
               </div>
             )}
             <div className="status-actions">
-              <label><input type="checkbox" checked={active.finished} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, finished: event.target.checked }))} /> Travail terminé</label>
-              <label><input type="checkbox" checked={Boolean(active.submittedAt)} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, submittedAt: event.target.checked ? new Date().toISOString() : null }))} /> Dépôt effectué</label>
+              <label><input type="checkbox" disabled={reportBusy} checked={active.finished} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, finished: event.target.checked }))} /> Travail terminé</label>
+              <label><input type="checkbox" disabled={reportBusy} checked={Boolean(active.submittedAt)} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, submittedAt: event.target.checked ? new Date().toISOString() : null }))} /> Dépôt effectué</label>
               {active.submittedAt && <small>Déclaré déposé le {new Date(active.submittedAt).toLocaleString("fr-FR")}.</small>}
             </div>
             {storageError && <p className="form-error" role="alert">{storageError}</p>}
