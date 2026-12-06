@@ -309,6 +309,90 @@ test("compose le prochain rendu et les tâches sur mobile et ordinateur, puis ou
   await expect(dialog.getByRole("heading", { name: "Dossier de littérature", exact: true })).toBeVisible();
 });
 
+for (const width of [390, 1280]) {
+  test(`distingue les jours libres et travaillés et rejoint le prochain jour à ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await seedWeek(page, true);
+    const state = (await (await page.request.get("/api/demo-state")).json()).state;
+    const assignment = state.assignments[0];
+    assignment.deadline = "2026-12-10T19:10";
+    assignment.steps.push(
+      { id: "mixed", title: "Sans estimation mardi", date: "2026-12-08", done: false },
+      { id: "sunday-a", title: "Relire dimanche", date: "2026-12-13", done: false },
+      { id: "sunday-b", title: "Vérifier dimanche", date: "2026-12-13", done: false },
+    );
+    assignment.steps.find((step: { id: string }) => step.id === "d").done = true;
+    state.assignments.push({
+      ...assignment, id: "second-weekly-assignment", title: "Second rendu de la semaine",
+      deadline: "2026-12-11T09:05", steps: [],
+    });
+    expect((await page.request.put("/api/demo-state", {
+      headers: { Origin: new URL(page.url()).origin }, data: state,
+    })).status()).toBe(204);
+    await page.reload();
+    const days = page.locator(".day-button");
+    await expect(days).toHaveCount(7);
+    await expect(days.nth(0).locator(".day-state")).toContainText("Aujourd’hui");
+    await expect(days.nth(0).locator(".day-load")).toHaveText("1 h 40");
+    await expect(days.nth(3)).toHaveAccessibleName(/rendu à déposer/);
+    await expect(days.nth(4)).toHaveAccessibleName(/rendu à déposer/);
+    await days.nth(1).click();
+    await expect(days.nth(1)).toHaveAccessibleName(/20 min \+ 1 étape sans durée/);
+    await expect(page.locator(".day-summary")).toHaveText("20 min + 1 étape sans durée");
+    await days.nth(2).click();
+    await expect(page.locator(".agenda-empty")).toContainText("Rien de planifié");
+    await expect(page.locator(".step-entry-done")).toContainText("Relire sans estimation");
+    await days.nth(5).click();
+    await expect(days.nth(5)).toHaveAttribute("aria-pressed", "true");
+    await expect(days.nth(5).locator(".day-state")).toContainText("Affiché");
+    await expect(days.nth(5).locator(".day-load")).toHaveText("Libre");
+    await expect(days.nth(6)).toHaveClass(/has-work/);
+    await expect(days.nth(6)).toHaveAttribute("aria-pressed", "false");
+    await expect(days.nth(6).locator(".day-load")).toHaveText("2 étapes sans durée");
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
+    const bounds = await days.evaluateAll((elements) => elements.map((element) => {
+      const { x, width, height } = element.getBoundingClientRect();
+      return { x, width, height };
+    }));
+    for (const box of bounds) {
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    const card = page.locator(".next-deadline-button");
+    await expect(card.locator("small").last()).toHaveText("À déposer avant 19 h 10");
+    await expect(card.locator("strong")).toHaveText(assignment.title);
+    const readable = await card.locator(".next-deadline-copy").evaluate((element) => {
+      const time = element.querySelector("small");
+      if (!time) throw new Error("Missing deadline time.");
+      return {
+        width: element.clientWidth, scrollWidth: element.scrollWidth,
+        fontSize: parseFloat(getComputedStyle(time).fontSize), color: getComputedStyle(time).color,
+      };
+    });
+    expect(readable.scrollWidth).toBeLessThanOrEqual(readable.width);
+    expect(readable.fontSize).toBeGreaterThanOrEqual(16);
+    expect(readable.color).toBe("rgb(255, 255, 255)");
+    await page.getByRole("button", { name: "Voir dimanche · 2 étapes" }).click();
+    await expect(days.nth(6)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".day-summary")).toHaveText("2 étapes sans durée");
+    await expect(page.getByRole("button", { name: "Terminer : Relire dimanche" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Voir .*étape/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Terminer : Relire dimanche" }).click();
+    await expect(page.locator(".day-summary")).toHaveText("1 étape sans durée");
+    await card.click();
+    const detail = page.getByRole("dialog");
+    await expect(detail.getByRole("heading", { name: assignment.title, exact: true })).toBeVisible();
+    await detail.getByRole("button", { name: "Modifier le rendu", exact: true }).click();
+    await expect(detail.getByLabel("Date et heure limites")).toHaveValue("2026-12-10T19:10");
+    await detail.getByRole("button", { name: "Annuler", exact: true }).click();
+    await detail.getByRole("button", { name: "Fermer", exact: true }).click();
+    await page.getByRole("button", { name: "Semaine suivante" }).click();
+    await expect(page.getByRole("button", { name: /^Voir .*étape/ })).toHaveCount(0);
+  });
+}
+
 test("réordonne les étapes à la souris, au clavier et avec les boutons sans modifier leurs données", async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 1000 });

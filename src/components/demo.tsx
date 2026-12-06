@@ -964,6 +964,8 @@ export function Demo() {
   const suggestedStep = suggestedAssignment?.steps.find((step) => step.id === suggestion?.stepId);
   const suggestedTargetLoad = suggestion ? dayLoad(assignments, suggestion.date) : null;
   const selectedLoad = dayLoad(assignments, selected);
+  const nextWorkDate = days.map(localDate).find((date) => date > selected && dayLoad(assignments, date).count > 0);
+  const nextWorkLoad = nextWorkDate ? dayLoad(assignments, nextWorkDate) : null;
   const totalSteps = assignments.reduce((total, item) => total + item.steps.length, 0);
   function reorderSteps(from: number, to: number) {
     if (!assignments || !active || from < 0 || to < 0 || from >= active.steps.length || to >= active.steps.length || from === to) return;
@@ -1031,10 +1033,11 @@ export function Demo() {
                   const hasDeadline = assignments.some((assignment) => !assignment.submittedAt && assignment.deadline.slice(0, 10) === key);
                   const isToday = key === localDate(today);
                   return (
-                    <button key={key} className={`day-button ${selected === key ? "selected" : ""} ${isToday ? "today" : ""}`} onClick={() => setSelected(key)} aria-pressed={selected === key} aria-current={isToday ? "date" : undefined} aria-label={`${dateLabel(key, { weekday: "long", day: "numeric", month: "long" })}, ${load.count} étape${load.count > 1 ? "s" : ""} à faire, ${formatLoad(load)}${hasDeadline ? ", rendu à déposer" : ""}${isToday ? ", aujourd’hui" : ""}`}>
+                    <button key={key} className={`day-button ${selected === key ? "selected" : ""} ${isToday ? "today" : ""} ${load.count ? "has-work" : ""}`} onClick={() => setSelected(key)} aria-pressed={selected === key} aria-current={isToday ? "date" : undefined} aria-label={`${dateLabel(key, { weekday: "long", day: "numeric", month: "long" })}, ${load.count} étape${load.count > 1 ? "s" : ""} à faire, ${formatLoad(load)}${hasDeadline ? ", rendu à déposer" : ""}${isToday ? ", aujourd’hui" : ""}`}>
                       <span className="day-top"><span>{dateLabel(key, { weekday: "short" }).replace(".", "")}</span><strong>{day.getDate()}</strong>{hasDeadline && <span className="deadline-mark" aria-hidden="true">◆</span>}</span>
+                      <span className="day-state" aria-hidden="true">{selected === key && <span><Check size={11} /> Affiché</span>}{isToday && <span>Aujourd’hui</span>}</span>
                       <span className="load-bars" aria-hidden="true">{[1, 2, 3].map((level) => <i key={level} className={load.count && (load.minutes >= level * 30 || (level === 1 && load.unestimated)) ? "filled" : ""} />)}</span>
-                      <span className="day-load">{formatLoad(load)}</span>
+                      <span className="day-load">{load.unestimated ? <>{load.minutes ? formatDuration(load.minutes) : `${load.unestimated} étape${load.unestimated > 1 ? "s" : ""}`}<small>{load.minutes ? ` + ${load.unestimated} étape${load.unestimated > 1 ? "s" : ""} sans durée` : " sans durée"}</small></> : formatLoad(load)}</span>
                     </button>
                   );
                 })}
@@ -1047,7 +1050,7 @@ export function Demo() {
               {upcoming[0] ? <button className="next-deadline-button" onClick={() => setActiveId(upcoming[0].id)}>
                 <span className="next-deadline-label">Prochain rendu</span>
                 <span className="next-deadline-date">{dateLabel(upcoming[0].deadline, { day: "2-digit" })}<small>{dateLabel(upcoming[0].deadline, { month: "short" })}</small></span>
-                <span className="next-deadline-copy"><strong>{upcoming[0].title}</strong><small>À déposer avant {upcoming[0].deadline.slice(11).replace(":", "h")}</small><span>{status(upcoming[0])}</span></span>
+                <span className="next-deadline-copy"><strong>{upcoming[0].title}</strong><small>À déposer avant {Number(upcoming[0].deadline.slice(11, 13))} h {upcoming[0].deadline.slice(14, 16)}</small><span>{status(upcoming[0])}</span></span>
                 <ChevronRight size={18} aria-hidden="true" />
               </button> : <p>Aucun rendu à déposer.</p>}
             </section>
@@ -1057,9 +1060,10 @@ export function Demo() {
                 <div className="section-heading">
                   <div><h2 className="capitalize">{dateLabel(selected, { weekday: "long", day: "numeric", month: "long" })}</h2><p className="day-summary">{formatLoad(selectedLoad)}</p></div>
                 </div>
-                {daySteps.length === 0 ? (
-                  <div className="agenda-empty"><p>Rien de planifié pour ce jour.</p><small>Ajoute des étapes à tes rendus pour les retrouver ici.</small></div>
-                ) : (
+                {selectedLoad.count === 0 && (
+                  <div className="agenda-empty"><p>Rien de planifié pour ce jour.</p>{nextWorkDate && nextWorkLoad ? <button className="text-button agenda-next-day" onClick={() => setSelected(nextWorkDate)}>Voir {dateLabel(nextWorkDate, { weekday: "long" })} · {nextWorkLoad.count} étape{nextWorkLoad.count > 1 ? "s" : ""}<ArrowRight size={16} aria-hidden="true" /></button> : daySteps.length === 0 && <small>Ajoute des étapes à tes rendus pour les retrouver ici.</small>}</div>
+                )}
+                {daySteps.length > 0 && (
                   <div className="step-list">
                     {daySteps.map(({ assignment, step }) => (
                       <div className={`step-entry${step.done ? " step-entry-done" : ""}`} key={`${assignment.id}-${step.id}`}>
