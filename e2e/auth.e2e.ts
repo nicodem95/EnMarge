@@ -18,11 +18,12 @@ test("démarre la connexion Google avec le rappel Auth.js", async ({ page, baseU
   await expect(page.getByText("Google OAuth test")).toBeVisible();
 });
 
-test("démarre les comptes vides, conserve la session invitée et efface les données après confirmation", async ({ page, context, baseURL }) => {
-  test.setTimeout(60_000);
+test("démarre les comptes vides, conserve la session invitée et efface les données après confirmation", async ({ page, context, baseURL, browser }) => {
+  test.setTimeout(90_000);
   const databaseUrl = process.env.AUTH_TEST_DATABASE_URL;
   test.skip(!databaseUrl, "Nécessite une base de test isolée dans AUTH_TEST_DATABASE_URL.");
   if (!databaseUrl || !baseURL) throw new Error("Missing test database or base URL.");
+  await page.setViewportSize({ width: 390, height: 844 });
 
   const pool = new Pool({ connectionString: databaseUrl });
   const userA = randomUUID();
@@ -116,7 +117,7 @@ test("démarre les comptes vides, conserve la session invitée et efface les don
     await page.goto("/");
     await expect(welcome).toBeVisible();
     await welcome.getByLabel("Nom de la matière").fill("Cinéma du compte B");
-    await welcome.getByLabel("Couleur de la matière").fill("#315b8a");
+    await welcome.getByRole("radio", { name: "Bleu", exact: true }).check();
     await welcome.getByRole("button", { name: "Créer la matière" }).click();
     await expect(welcome).toHaveCount(0);
     await expect.poll(async () => (await (await context.request.get(`${baseURL}/api/demo-state`)).json()).state?.subjects[0]?.name)
@@ -131,21 +132,89 @@ test("démarre les comptes vides, conserve la session invitée et efface les don
     expect(restored.state.assignments[0].steps[0].title).toBe("Étape du compte");
 
     await page.goto("/");
+    const recoveryContext = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+    try {
+      await recoveryContext.addCookies(await context.cookies());
+      await recoveryContext.addInitScript(() => localStorage.setItem("en-marge-demo-v2", "invalid"));
+      const recoveryPage = await recoveryContext.newPage();
+      let recoveryWrites = 0;
+      await recoveryPage.route("**/api/demo-state", async (route) => {
+        if (route.request().method() === "GET") {
+          await route.fulfill({ status: 503 });
+        } else {
+          recoveryWrites += 1;
+          await route.continue();
+        }
+      });
+      await recoveryPage.goto(baseURL);
+      await expect(recoveryPage.getByRole("button", { name: "Recharger", exact: true })).toBeVisible();
+      await expect(recoveryPage.getByRole("button", { name: "Réinitialiser la démonstration", exact: true })).toHaveCount(0);
+      await expect(recoveryPage.getByRole("button", { name: "Effacer mes données", exact: true })).toHaveCount(0);
+      expect(recoveryWrites).toBe(0);
+    } finally {
+      await recoveryContext.close();
+    }
     await page.getByText("Connectée à Compte A").click();
-    page.once("dialog", (dialog) => dialog.dismiss());
-    await page.getByRole("button", { name: "Effacer mes données" }).click();
+    await expect(page.locator(".demo-notice").getByRole("button", { name: "Effacer mes données" })).toHaveCount(0);
     await page.getByRole("button", { name: "Profil", exact: true }).click();
+    await page.getByText("Gestion des données", { exact: true }).click();
+    await page.getByRole("button", { name: "Effacer mes données", exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: "Effacer mes données ?" });
+    const erase = confirmation.getByRole("button", { name: "Effacer définitivement mes données", exact: true });
+    await expect(confirmation).toContainText(`${userA}@example.test`);
+    await expect(confirmation).toContainText("1 matière · 1 rendu · 1 étape");
+    await expect(erase).toBeDisabled();
+    for (const control of [erase, confirmation.getByRole("button", { name: "Annuler", exact: true }), confirmation.getByLabel("Pour confirmer, saisis EFFACER")]) {
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      if (!box) throw new Error("Missing deletion control bounds.");
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    }
+    expect(await confirmation.getByLabel("Pour confirmer, saisis EFFACER").evaluate((input) => parseFloat(getComputedStyle(input).fontSize))).toBeGreaterThanOrEqual(16);
+    await confirmation.getByLabel("Pour confirmer, saisis EFFACER").fill("EFFACE");
+    await expect(erase).toBeDisabled();
+    await confirmation.getByRole("button", { name: "Annuler", exact: true }).click();
+    await expect(confirmation).toHaveCount(0);
     await page.getByRole("button", { name: "Mes matières", exact: true }).click();
     await expect(page.getByText("Matière du compte", { exact: true })).toBeVisible();
-    page.once("dialog", (dialog) => dialog.accept());
-    const deletion = page.waitForResponse((response) =>
-      response.url().endsWith("/api/demo-state") && response.request().method() === "PUT" && response.status() === 204,
-    );
-    await page.getByRole("button", { name: "Effacer mes données" }).click();
-    await deletion;
+    await expect(page.getByRole("button", { name: "Effacer mes données", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Profil", exact: true }).click();
+    await page.getByText("Gestion des données", { exact: true }).click();
+    await page.getByRole("button", { name: "Effacer mes données", exact: true }).click();
+    await confirmation.getByLabel("Pour confirmer, saisis EFFACER").fill("EFFACER");
+    await context.setOffline(true);
+    await erase.click();
+    await expect(confirmation.getByRole("alert")).toContainText("L’effacement n’a pas pu être confirmé");
+    await confirmation.getByRole("button", { name: "Annuler", exact: true }).click();
+    await context.setOffline(false);
     await page.reload();
+    await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
+    const preserved = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
+    expect(preserved.state.assignments).toHaveLength(1);
+    expect(preserved.state.subjects[0].name).toBe("Matière du compte");
+    await page.getByRole("button", { name: "Profil", exact: true }).click();
+    await page.getByText("Gestion des données", { exact: true }).click();
+    await page.getByRole("button", { name: "Effacer mes données", exact: true }).click();
+    await confirmation.getByLabel("Pour confirmer, saisis EFFACER").fill("EFFACER");
+    const deletion = page.waitForResponse((response) =>
+      response.url().endsWith("/api/demo-state") && response.request().method() === "PUT"
+      && response.request().postDataJSON()?.assignments?.length === 0,
+    );
+    await erase.click();
+    expect((await deletion).status()).toBe(204);
+    await expect(confirmation).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
     const cleared = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
     expect(cleared.state).toEqual({ assignments: [], subjects: [] });
+    await context.addCookies([{ name: "authjs.session-token", value: tokenB, url: baseURL }]);
+    const untouchedAccount = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
+    expect(untouchedAccount.state.subjects[0].name).toBe("Cinéma du compte B");
+    await context.clearCookies({ name: "authjs.session-token" });
+    const untouchedGuest = await (await context.request.get(`${baseURL}/api/demo-state`)).json();
+    expect(untouchedGuest.state).toEqual(guestState);
   } finally {
     await pool.query("delete from demo_sessions where id = any($1::uuid[])", [sessionIds]);
     await pool.query("delete from users where id = any($1::text[])", [[userA, userB]]);

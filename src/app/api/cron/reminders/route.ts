@@ -1,9 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
-import { and, asc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lt, lte, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDatabase } from "@/lib/db";
-import { assignments, demoSessions, pushDeliveries, pushSubscriptions, sessions } from "@/lib/db/schema";
-import { digestPayload, reminderDays } from "@/lib/notifications";
+import { assignments, assignmentSteps, demoSessions, pushDeliveries, pushSubscriptions, sessions } from "@/lib/db/schema";
+import { deadlineReminders, morningReminder, reminderDateTime, reminderDays, reminderHours, type Reminder } from "@/lib/notifications";
 import { pushConfiguration, pushStatus, sendPush } from "@/lib/push";
 
 export const maxDuration = 300;
@@ -20,6 +20,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Non autorisé." }, { status: 401 });
   }
   const now = new Date();
+  if (!reminderHours(now)) return NextResponse.json({ sent: 0, failed: 0, expired: 0 });
   const { today, tomorrow } = reminderDays(now);
   let sent = 0;
   let failed = 0;
@@ -50,27 +51,62 @@ export async function GET(request: Request) {
           .from(assignments).innerJoin(demoSessions, eq(demoSessions.id, assignments.demoSessionId))
           .where(and(eq(demoSessions.userId, subscription.userId), isNull(assignments.submittedAt),
             sql`substring(${assignments.deadline}, 1, 10) in (${today}, ${tomorrow})`));
-        const payload = digestPayload(renders, now);
-        if (!payload) continue;
-        const claimed = await db.insert(pushDeliveries).values({ subscriptionId: subscription.id, day: today, status: "sending" })
-          .onConflictDoNothing().returning({ day: pushDeliveries.day });
-        if (!claimed.length) continue;
-        try {
-          await sendPush(subscription, payload);
-          await db.update(pushDeliveries).set({ status: "sent", updatedAt: new Date() })
-            .where(and(eq(pushDeliveries.subscriptionId, subscription.id), eq(pushDeliveries.day, today)));
-          sent++;
-        } catch (error) {
-          const status = pushStatus(error);
-          if (status === 404 || status === 410) {
-            await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, subscription.id));
-            expired++;
-          } else {
-            // A timeout has an unknown outcome, so it is not retried automatically.
-            await db.update(pushDeliveries).set({ status: status ? "failed" : "uncertain", updatedAt: new Date() })
-              .where(and(eq(pushDeliveries.subscriptionId, subscription.id), eq(pushDeliveries.day, today)));
-            console.error(`Notification delivery failed (status ${status ?? "unknown"}).`);
+        const deliveryNow = new Date();
+        const time = reminderDateTime(deliveryNow).slice(11);
+        const work = time >= "09:00" && time < "09:30" ? await db.select({
+          date: assignmentSteps.date, done: assignmentSteps.done, durationMinutes: assignmentSteps.durationMinutes,
+        }).from(assignmentSteps).innerJoin(demoSessions, eq(demoSessions.id, assignmentSteps.demoSessionId))
+          .where(and(eq(demoSessions.userId, subscription.userId), eq(assignmentSteps.date, today), eq(assignmentSteps.done, false))) : [];
+        const reminders: Reminder[] = [];
+        const morning = morningReminder(renders, work, deliveryNow);
+        if (morning) reminders.push(morning);
+        for (const render of renders) {
+          try {
+            reminders.push(...deadlineReminders(render, deliveryNow));
+          } catch {
+            console.error("An assignment deadline is invalid for Europe/Paris reminders.");
             failed++;
+          }
+        }
+        for (const reminder of reminders) {
+          if (!reminderHours(new Date()) || reminder.expiresAt.getTime() <= Date.now()) continue;
+          const delivery = and(
+            eq(pushDeliveries.subscriptionId, subscription.id), eq(pushDeliveries.day, today),
+            eq(pushDeliveries.eventKey, reminder.key),
+          );
+          let claimed = await db.insert(pushDeliveries).values({
+            subscriptionId: subscription.id, day: today, eventKey: reminder.key, status: "sending",
+          }).onConflictDoNothing().returning({ day: pushDeliveries.day });
+          if (!claimed.length) {
+            claimed = await db.update(pushDeliveries).set({ status: "sending", updatedAt: new Date() })
+              .where(and(delivery, eq(pushDeliveries.status, "retryable"),
+                lte(pushDeliveries.updatedAt, new Date(Date.now() - 15 * 60_000))))
+              .returning({ day: pushDeliveries.day });
+          }
+          if (!claimed.length) continue;
+          try {
+            if (!reminderHours(new Date()) || reminder.expiresAt.getTime() <= Date.now()) {
+              await db.update(pushDeliveries).set({ status: "skipped", updatedAt: new Date() }).where(delivery);
+              continue;
+            }
+            await sendPush(subscription, { ...reminder.payload, ttl: Math.max(1, Math.floor((reminder.expiresAt.getTime() - Date.now()) / 1000)) });
+            await db.update(pushDeliveries).set({ status: "sent", updatedAt: new Date() }).where(delivery);
+            sent++;
+          } catch (error) {
+            const status = pushStatus(error);
+            if (status === 404 || status === 410) {
+              await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, subscription.id));
+              expired++;
+              break;
+            } else {
+              // A timeout has an unknown outcome, so it is not retried automatically.
+              await db.update(pushDeliveries).set({
+                status: status && status >= 500 && status < 600 ? "retryable" : status ? "failed" : "uncertain",
+                updatedAt: new Date(),
+              }).where(delivery);
+              console.error(`Notification delivery failed (status ${status ?? "unknown"}).`);
+              failed++;
+            }
           }
         }
       }

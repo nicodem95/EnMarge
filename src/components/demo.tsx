@@ -1,14 +1,15 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
+import Link from "next/link";
 import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, GripVertical, LogOut, Palette, Pencil, Plus, RotateCcw, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpen, CalendarDays, Check, ChevronRight, ClipboardList, GripVertical, LogOut, Palette, Pencil, Plus, Trash2, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { signIn, signOut as authSignOut } from "next-auth/react";
 import { z } from "zod";
-import { addDays, assignmentSchema, assignmentsSchema, dayLoad, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, formatDuration, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, reportStepSchema, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, suggestMove, type Assignment, type DemoState, type Subject } from "@/lib/demo";
+import { addDays, assignmentSchema, assignmentsSchema, dayLoad, deadlineWarning, demoAssignments, demoSessionResponseSchema, demoStateSchema, formatDuration, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, nextSubjectColor, proposeStepDates, reportStepSchema, stepSchema, subjectColors, subjectSchema, subjectTextColor, subjectsForAssignments, suggestMove, type Assignment, type DemoState, type Subject } from "@/lib/demo";
 import { customThemeTokens, defaultTheme, palettes, themeSchema, THEME_STORAGE_KEY, type Theme } from "@/lib/theme";
 import { PwaProfile, PwaSupport } from "@/components/pwa";
 
@@ -143,6 +144,7 @@ function AssignmentForm({ assignment, subjects, onSubmit, formError, storageErro
       {onCancel && <button className="secondary-button" type="button" onClick={onCancel}>Annuler</button>}
     </form>
     {addingSubject && <SubjectForm
+      subjects={subjects}
       onSubmit={(event) => {
         const name = String(new FormData(event.currentTarget).get("subjectName") ?? "").trim();
         if (onCreateSubject(event)) {
@@ -158,18 +160,38 @@ function AssignmentForm({ assignment, subjects, onSubmit, formError, storageErro
   );
 }
 
-function SubjectForm({ subject, onSubmit, onCancel, formError, storageError, cancelLabel = "Annuler" }: {
+function SubjectForm({ subject, subjects, onSubmit, onCancel, formError, storageError, cancelLabel = "Annuler" }: {
   subject?: Subject;
+  subjects: Subject[];
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
   formError: string;
   storageError: string;
   cancelLabel?: string;
 }) {
+  const [color, setColor] = useState(() => subject?.color ?? nextSubjectColor(subjects));
   return (
     <form className="form subject-form" onSubmit={onSubmit}>
       <label>Nom de la matière<input name="subjectName" required maxLength={100} placeholder="Ex. Histoire" defaultValue={subject?.name} /></label>
-      <label className="subject-color-field">Couleur de la matière<input name="subjectColor" type="color" aria-label="Couleur de la matière" defaultValue={subject?.color ?? "#8c3158"} /></label>
+      <input name="subjectColor" type="hidden" value={color} />
+      <fieldset className="subject-color-options">
+        <legend>Couleur de la matière</legend>
+        <div className="subject-color-grid">
+          {subjectColors.map((choice) => <label className="subject-color-choice" key={choice.color}>
+            <input type="radio" name="subjectColorPreset" value={choice.color} checked={color.toLowerCase() === choice.color} onChange={() => setColor(choice.color)} />
+            <span className="subject-color-tile">
+              <span className="subject-color-swatch" style={{ backgroundColor: choice.color, color: subjectTextColor(choice.color) }} aria-hidden="true">
+                {color.toLowerCase() === choice.color && <Check size={18} />}
+              </span>
+              <strong>{choice.name}</strong>
+            </span>
+          </label>)}
+        </div>
+      </fieldset>
+      <details className="subject-custom-color" open={Boolean(subject && !subjectColors.some((choice) => choice.color === subject.color.toLowerCase()))}>
+        <summary>Autre couleur</summary>
+        <label className="subject-color-field">Couleur personnalisée<input type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label>
+      </details>
       {formError && <p className="form-error" role="alert">{formError}</p>}
       {storageError && <p className="form-error" role="alert">{storageError}</p>}
       <div className="subject-form-actions">
@@ -222,6 +244,11 @@ export function Demo() {
   const [reportBusy, setReportBusy] = useState(false);
   const [reportError, setReportError] = useState("");
   const reportPending = useRef(false);
+  const clearPending = useRef(false);
+  const [clearTarget, setClearTarget] = useState<{ sessionId: string; ownerId: string; label: string } | null>(null);
+  const [clearConfirmation, setClearConfirmation] = useState("");
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearError, setClearError] = useState("");
   const [stepError, setStepError] = useState("");
   const [proposal, setProposal] = useState<ReturnType<typeof proposeStepDates> | null>(null);
   const [proposalError, setProposalError] = useState("");
@@ -503,6 +530,10 @@ export function Demo() {
   }
 
   function save(next: Assignment[], nextSubjects: Subject[] = subjects ?? []): boolean {
+    if (clearPending.current) {
+      setClearError("L’effacement est en cours. Patiente avant de modifier le planning.");
+      return false;
+    }
     if (reportPending.current) {
       setReportError("Un report est en cours d’enregistrement. Patiente avant de modifier le planning.");
       return false;
@@ -561,6 +592,10 @@ export function Demo() {
   }
 
   function reportStep(assignmentId: string, stepId: string, date: string) {
+    if (clearPending.current) {
+      setClearError("L’effacement est en cours. Patiente avant de reporter une étape.");
+      return;
+    }
     const step = assignments?.find((item) => item.id === assignmentId)?.steps.find((item) => item.id === stepId);
     const parsed = reportStepSchema.safeParse({ assignmentId, stepId, previousDate: step?.date, date });
     if (!assignments || !subjects || !parsed.success) {
@@ -675,19 +710,98 @@ export function Demo() {
   }
 
   function reset() {
-    const isAccount = ownerIdRef.current !== null;
-    const message = isAccount
-      ? "Effacer toutes les matières, tous les rendus et toutes les étapes de ce compte ? Cette action est irréversible."
-      : "Réinitialiser la démonstration ? Toutes tes modifications sur cet appareil et en base seront effacées.";
+    if (authLoading || authBusy || authError) {
+      setStorageError("La connexion doit être vérifiée. Patiente ou recharge avant de gérer les données.");
+      return;
+    }
+    const isAccount = authUser !== null || ownerIdRef.current !== null;
+    if (isAccount) {
+      if (!assignments || !subjects || !authUser || !sessionIdRef.current || ownerIdRef.current !== authUser.id) {
+        setStorageError("Le compte n’est pas complètement chargé. Recharge avant de gérer ses données.");
+        return;
+      }
+      if (reportPending.current || clearPending.current) {
+        setReportError("Un enregistrement est en cours. Patiente avant de gérer les données du compte.");
+        return;
+      }
+      setClearTarget({ sessionId: sessionIdRef.current, ownerId: authUser.id, label: authUser.email || authUser.name });
+      setClearConfirmation("");
+      setClearError("");
+      return;
+    }
+    const message = "Réinitialiser la démonstration ? Toutes tes modifications sur cet appareil et en base seront effacées.";
     if (!window.confirm(message)) return;
     const now = new Date();
-    const resetAssignments = isAccount ? [] : demoAssignments(now);
+    const resetAssignments = demoAssignments(now);
     if (save(resetAssignments, subjectsForAssignments(resetAssignments))) {
       setToday(now);
       setSelected(localDate(now));
       setActiveId(null);
       setTab("agenda");
     }
+  }
+
+  function clearAccountData(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (clearPending.current) return;
+    if (!clearTarget || !assignments || !subjects || clearConfirmation.trim() !== "EFFACER") {
+      setClearError("Saisis exactement EFFACER pour confirmer.");
+      return;
+    }
+    const target = clearTarget;
+    const previous = { assignments, subjects };
+    const empty: DemoState = { assignments: [], subjects: [] };
+    const snapshot = (state: DemoState) => JSON.stringify({ ...state, sessionId: target.sessionId, ownerId: target.ownerId });
+    clearPending.current = true;
+    setClearBusy(true);
+    setClearError("");
+    let conflict = false;
+    databaseWriteQueue.current = databaseWriteQueue.current.then(async () => {
+      if (sessionIdRef.current !== target.sessionId || ownerIdRef.current !== target.ownerId) {
+        conflict = true;
+        throw new Error("The account session has changed.");
+      }
+      const stored = parseLocalDemoSnapshot(localStorage.getItem(STORAGE_KEY));
+      if (stored && (stored.sessionId !== target.sessionId || stored.ownerId !== target.ownerId)) {
+        conflict = true;
+        throw new Error("The local account session has changed.");
+      }
+      const backup = parseLocalDemoSnapshot(localStorage.getItem(PENDING_LOCAL_KEY));
+      const matchingBackup = backup?.sessionId === target.sessionId && backup.ownerId === target.ownerId;
+      const headers = { "Content-Type": "application/json", "X-En-Marge-Session": target.sessionId };
+      if (stored?.syncId || (matchingBackup && backup?.syncId)) {
+        const response = await fetch("/api/demo-state", { method: "PUT", headers, body: JSON.stringify(previous) });
+        conflict = response.status === 409;
+        if (!response.ok) throw new Error("Pending changes could not be saved.");
+      }
+      // Remove pending snapshots before deletion so a reload cannot restore erased data.
+      localStorage.setItem(STORAGE_KEY, snapshot(previous));
+      if (matchingBackup) localStorage.removeItem(PENDING_LOCAL_KEY);
+      const response = await fetch("/api/demo-state", { method: "PUT", headers, body: JSON.stringify(empty) });
+      conflict = response.status === 409;
+      if (!response.ok) throw new Error("Account data deletion could not be confirmed.");
+      setAssignments([]);
+      setSubjects([]);
+      try {
+        localStorage.setItem(STORAGE_KEY, snapshot(empty));
+        setStorageError("");
+      } catch {
+        setStorageError("Données effacées en base, mais la copie locale n’a pas pu être actualisée. Recharge avant de continuer.");
+      }
+      setDatabaseError("");
+      setActiveId(null);
+      setProposal(null);
+      setProposalError("");
+      setClearTarget(null);
+      setTab("agenda");
+    }).catch(() => {
+      setClearError(conflict
+        ? "Le compte ou la session a changé. Recharge avant de réessayer."
+        : "L’effacement n’a pas pu être confirmé. Tes données restent affichées sur cet appareil. Vérifie la connexion ; recharge pour vérifier l’état enregistré avant de réessayer.");
+    }).finally(() => {
+      clearPending.current = false;
+      setClearBusy(false);
+    });
   }
 
   function dismissOnboarding() {
@@ -786,7 +900,7 @@ export function Demo() {
       <main className="loading">
         <p className="wordmark">en marge<span>.</span></p>
         <p>{storageError || databaseError || authError || "Ouverture de la démonstration…"}</p>
-        {storageError && <button className="text-button" onClick={reset}>Réinitialiser la démonstration</button>}
+        {storageError && <button className="text-button" onClick={() => window.location.reload()}>Recharger</button>}
       </main>
     );
   }
@@ -804,6 +918,7 @@ export function Demo() {
   const suggestedStep = suggestedAssignment?.steps.find((step) => step.id === suggestion?.stepId);
   const suggestedTargetLoad = suggestion ? dayLoad(assignments, suggestion.date) : null;
   const selectedLoad = dayLoad(assignments, selected);
+  const totalSteps = assignments.reduce((total, item) => total + item.steps.length, 0);
   function reorderSteps(from: number, to: number) {
     if (!assignments || !active || from < 0 || to < 0 || from >= active.steps.length || to >= active.steps.length || from === to) return;
     save(assignments.map((item) => item.id === active.id ? { ...item, steps: arrayMove(item.steps, from, to) } : item));
@@ -820,7 +935,7 @@ export function Demo() {
             <button
               className="auth-button"
               onClick={signOut}
-              disabled={authBusy}
+              disabled={authBusy || clearBusy}
               aria-label={`Se déconnecter de ${authUser.name || authUser.email}`}
             >
               <LogOut size={16} /><span>Déconnexion</span>
@@ -843,7 +958,6 @@ export function Demo() {
         <details className="demo-notice">
           <summary>{authUser ? `Connectée à ${authUser.name || authUser.email}` : "Démonstration sans compte"}</summary>
           <p>{authUser ? "Les données sont enregistrées avec ce compte." : "Données enregistrées pour ce navigateur, sans synchronisation entre appareils."}</p>
-          <button onClick={reset} className="reset-button"><RotateCcw size={14} /> {authUser ? "Effacer mes données" : "Réinitialiser la démonstration"}</button>
         </details>
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
         {databaseError && <p className="error-banner" role="alert">{databaseError}</p>}
@@ -971,6 +1085,12 @@ export function Demo() {
               <button className="secondary-button" onClick={() => setThemeOpen(true)}><Palette size={18} /> Apparence</button>
             </div>
             <PwaProfile userId={authUser?.id ?? null} assignments={assignments} onOpen={setActiveId} />
+            <details className="data-settings">
+              <summary>Gestion des données</summary>
+              <p>{authUser ? "L’effacement retire toutes tes matières, tes rendus et leurs étapes sur tes appareils. Ton compte et tes réglages d’apparence sont conservés." : "La réinitialisation restaure les exemples de la démonstration et retire tes modifications de cette session invitée."}</p>
+              <button className="reset-button" disabled={reportBusy || clearBusy || authBusy || authLoading} onClick={reset}><Trash2 size={16} /> {authUser ? "Effacer mes données" : "Réinitialiser la démonstration"}</button>
+            </details>
+            <Link className="text-button profile-legal-link" href="/mentions-legales">Mentions légales <ChevronRight size={16} /></Link>
           </section>
         ) : (
           <section className="subjects-section">
@@ -991,6 +1111,7 @@ export function Demo() {
               <SubjectForm
                 key={editingSubject ?? "nouvelle-matiere"}
                 subject={subjects.find((subject) => subject.name === editingSubject)}
+                subjects={subjects}
                 onSubmit={saveSubject}
                 onCancel={() => { setEditingSubject(null); setSubjectFormOpen(false); setSubjectError(""); }}
                 formError={subjectError}
@@ -1028,6 +1149,29 @@ export function Demo() {
         <button className={tab === "profil" || tab === "matieres" ? "nav-active" : ""} onClick={() => setTab("profil")} aria-current={tab === "profil" || tab === "matieres" ? "page" : undefined}><UserRound size={21} /><span>Profil</span></button>
       </nav>
 
+      <Dialog.Root open={clearTarget !== null} onOpenChange={(open) => { if (!open && !clearPending.current) setClearTarget(null); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="overlay" />
+          <Dialog.Content className="sheet" onEscapeKeyDown={(event) => { if (clearPending.current) event.preventDefault(); }} onPointerDownOutside={(event) => { if (clearPending.current) event.preventDefault(); }}>
+            <div className="sheet-heading">
+              <Dialog.Title>Effacer mes données ?</Dialog.Title>
+              <Dialog.Close className="icon-button" disabled={clearBusy} aria-label="Fermer"><X size={20} /></Dialog.Close>
+            </div>
+            <Dialog.Description className="sheet-description">Cette action est irréversible. Elle efface les matières, les rendus et toutes leurs étapes de ce compte, sur tous tes appareils. Ton compte Google et ton compte En Marge ne sont pas supprimés.</Dialog.Description>
+            <p className="clear-account-label">Compte concerné : <strong>{clearTarget?.label}</strong></p>
+            <p className="clear-data-count">{subjects.length} matière{subjects.length > 1 ? "s" : ""} · {assignments.length} rendu{assignments.length > 1 ? "s" : ""} · {totalSteps} étape{totalSteps > 1 ? "s" : ""}</p>
+            <form className="form" onSubmit={clearAccountData}>
+              <label>Pour confirmer, saisis EFFACER
+                <input value={clearConfirmation} onChange={(event) => setClearConfirmation(event.target.value)} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} disabled={clearBusy} />
+              </label>
+              {clearError && <p className="form-error" role="alert">{clearError}</p>}
+              <button className="secondary-button" type="button" disabled={clearBusy} onClick={() => setClearTarget(null)}>Annuler</button>
+              <button className="primary-button destructive-button" type="submit" disabled={clearBusy || clearConfirmation.trim() !== "EFFACER"}>{clearBusy ? "Effacement en cours…" : "Effacer définitivement mes données"}</button>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
       <Dialog.Root open={onboardingOpen} onOpenChange={(open) => { if (!open) dismissOnboarding(); }}>
         <Dialog.Portal>
           <Dialog.Overlay className="overlay" />
@@ -1037,7 +1181,7 @@ export function Demo() {
               <Dialog.Close className="icon-button" aria-label="Plus tard"><X size={20} /></Dialog.Close>
             </div>
             <Dialog.Description className="sheet-description">Un nom et une couleur pour commencer. Tu pourras gérer tes matières dans ton profil.</Dialog.Description>
-            <SubjectForm onSubmit={(event) => saveSubject(event, true)} onCancel={dismissOnboarding} cancelLabel="Plus tard" formError={subjectError} storageError={storageError} />
+            <SubjectForm subjects={subjects} onSubmit={(event) => saveSubject(event, true)} onCancel={dismissOnboarding} cancelLabel="Plus tard" formError={subjectError} storageError={storageError} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

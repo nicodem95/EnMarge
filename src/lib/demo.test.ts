@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, assignmentSchema, dayLoad, deadlineWarning, demoAssignments, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, proposeStepDates, reportStepSchema, stepSchema, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema, suggestMove } from "./demo";
+import { addDays, assignmentSchema, dayLoad, deadlineWarning, demoAssignments, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, nextSubjectColor, proposeStepDates, reportStepSchema, stepSchema, subjectColors, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema, suggestMove } from "./demo";
 
 describe("démonstration", () => {
   it("crée plusieurs rendus valides sur trois semaines, sans cours", () => {
@@ -45,6 +45,16 @@ describe("démonstration", () => {
 
     const assignments = [{ ...demoAssignments(new Date())[0], subject: "Histoire" }];
     expect(mergeAssignmentSubjects([], assignments).map((subject) => subject.name)).toEqual(["Histoire"]);
+  });
+
+  it("propose une couleur inutilisée, même avec des teintes personnalisées et des hexadécimaux majuscules", () => {
+    expect(nextSubjectColor([{ color: "#8C3158" }, { color: "#123456" }, { color: "#315b8a" }])).toBe("#3f765a");
+    expect(nextSubjectColor(subjectColors.slice(0, 5))).toBe("#cf7197");
+  });
+
+  it("continue à proposer une couleur après épuisement de la palette sans limiter les matières", () => {
+    expect(nextSubjectColor(subjectColors)).toBe("#8c3158");
+    expect(nextSubjectColor([...subjectColors, { color: "#8c3158" }])).toBe("#315b8a");
   });
 
   it("trouve le lundi même lorsque le jour est un dimanche", () => {

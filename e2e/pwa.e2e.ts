@@ -2,6 +2,44 @@ import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { Pool } from "pg";
 
+test("affiche le programme réel dans Profil, suit les statuts et ouvre le bon rendu", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date(2026, 11, 7, 9));
+  const session = await page.request.get("/api/demo-state");
+  expect(session.ok()).toBeTruthy();
+  expect((await page.request.put("/api/demo-state", {
+    headers: { Origin: new URL(session.url()).origin },
+    data: {
+      subjects: [],
+      assignments: [{
+        id: "programme", title: "Rendu des révisions", subject: "", instructions: "", documentUrl: "", submissionUrl: "",
+        deadline: "2026-12-20T18:00", finished: false, submittedAt: null,
+        steps: [
+          { id: "a", title: "Lire le texte", date: "2026-12-07", done: false, durationMinutes: 75 },
+          { id: "b", title: "Vérifier les références", date: "2026-12-07", done: false },
+          { id: "c", title: "Préparer le plan", date: "2026-12-07", done: true, durationMinutes: 45 },
+        ],
+      }],
+    },
+  })).status()).toBe(204);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Ton programme aujourd’hui" })).toBeVisible();
+  await expect(page.getByText("1 h 15 + 1 étape sans durée", { exact: true })).toBeVisible();
+  await expect(page.locator(".pwa-profile")).toContainText("Aucun envoi entre 22 h et 8 h");
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await page.getByRole("button", { name: /Vérifier les références.*Rendu des révisions/ }).click();
+  const detail = page.getByRole("dialog", { name: "Rendu des révisions" });
+  await detail.getByRole("checkbox", { name: "Vérifier les références", exact: true }).check();
+  await detail.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(page.getByText("1 h 15", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Lire le texte.*Rendu des révisions/ }).click();
+  await detail.getByRole("checkbox", { name: "Vérifier les références", exact: true }).uncheck();
+  await detail.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(page.getByText("1 h 15 + 1 étape sans durée", { exact: true })).toBeVisible();
+});
+
 test("installe le carnet avec ses icônes et affiche une reprise hors connexion sans données privées", async ({ page, context }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");

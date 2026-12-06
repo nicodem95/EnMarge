@@ -1,5 +1,109 @@
 import { expect, test } from "@playwright/test";
 
+test("consulte les mentions légales sans compte et les retrouve depuis Profil", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/mentions-legales");
+  await expect(page.getByRole("heading", { name: "Mentions légales.", exact: true })).toBeVisible();
+  await expect(page).toHaveTitle("Mentions légales — En Marge");
+  await expect(page.getByRole("region", { name: "Éditeur du site" })).toContainText("Nicolas Millon");
+  await expect(page.getByRole("region", { name: "Éditeur du site" })).toContainText("Projet personnel non professionnel");
+  await expect(page.getByRole("link", { name: "millon.nicolas@gmail.com", exact: true }).first()).toHaveAttribute("href", "mailto:millon.nicolas@gmail.com");
+  await expect(page.getByRole("region", { name: "Hébergement", exact: true })).toContainText("Vercel Inc.");
+  await expect(page.getByRole("region", { name: "Hébergement des données", exact: true })).toContainText("Neon");
+  await expect(page.getByRole("region", { name: "Hébergement des données", exact: true }).getByRole("link")).toHaveAttribute("href", "https://neon.com/privacy-policy");
+  await expect(page.getByRole("region", { name: "Statistiques de fréquentation" })).toContainText("Aucun outil de statistiques");
+  await expect(page.getByRole("main")).not.toContainText("ENOTRIA");
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await page.getByRole("link", { name: "Retour à l’agenda", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("link", { name: "Mentions légales", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Mentions légales.", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Mentions légales.", exact: true })).toBeVisible();
+});
+
+test("range la réinitialisation de la démonstration dans Profil et conserve sa confirmation", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
+  await page.getByText("Démonstration sans compte", { exact: true }).click();
+  await expect(page.locator(".demo-notice").getByRole("button", { name: "Réinitialiser la démonstration" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+  await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await page.getByLabel("Nom de la matière").fill("Matière invitée à conserver");
+  await page.getByRole("button", { name: "Créer la matière", exact: true }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByText("Gestion des données", { exact: true }).click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("button", { name: "Réinitialiser la démonstration", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+  await expect(page.getByText("Matière invitée à conserver", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByText("Gestion des données", { exact: true }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Réinitialiser la démonstration", exact: true }).click();
+  await expect.poll(async () => (await (await page.request.get("/api/demo-state")).json()).state.subjects
+    .some((subject: { name: string }) => subject.name === "Matière invitée à conserver")).toBe(false);
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible();
+});
+
+test("choisit une couleur simplement, la sauvegarde et conserve les couleurs personnalisées", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const session = await page.request.get("/api/demo-state");
+  expect(session.ok()).toBeTruthy();
+  expect((await page.request.put("/api/demo-state", {
+    headers: { Origin: new URL(session.url()).origin },
+    data: {
+      assignments: [],
+      subjects: ["#8c3158", "#315b8a", "#3f765a", "#9c5c20", "#69438d"].map((color, index) => ({
+        name: `Matière existante ${index + 1}`, color, archived: false,
+      })),
+    },
+  })).status()).toBe(204);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+  await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await page.getByLabel("Nom de la matière").fill("Matière palette");
+  await expect(page.getByRole("radio", { name: "Rose", exact: true })).toBeChecked();
+  await expect(page.getByLabel("Couleur personnalisée")).toBeHidden();
+  for (const tile of await page.locator(".subject-color-tile").all()) {
+    const box = await tile.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+  const turquoise = page.getByRole("radio", { name: "Turquoise", exact: true });
+  await turquoise.check();
+  await turquoise.focus();
+  await turquoise.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Indigo", exact: true })).toBeChecked();
+  await turquoise.check();
+  await page.getByRole("button", { name: "Créer la matière", exact: true }).click();
+  const savedColor = async () => (await (await page.request.get("/api/demo-state")).json()).state.subjects
+    .find((subject: { name: string }) => subject.name === "Matière palette")?.color;
+  await expect.poll(savedColor).toBe("#277f89");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Mes matières", exact: true }).click();
+  const card = page.locator(".subject-card").filter({ hasText: "Matière palette" });
+  await card.getByRole("button", { name: "Modifier", exact: true }).click();
+  await expect(turquoise).toBeChecked();
+  await page.getByText("Autre couleur", { exact: true }).click();
+  await page.getByLabel("Couleur personnalisée").fill("#123456");
+  await page.getByRole("button", { name: "Enregistrer la matière", exact: true }).click();
+  await expect.poll(savedColor).toBe("#123456");
+  await card.getByRole("button", { name: "Modifier", exact: true }).click();
+  await expect(page.getByLabel("Couleur personnalisée")).toBeVisible();
+  await expect(page.getByLabel("Couleur personnalisée")).toHaveValue("#123456");
+  await page.getByRole("button", { name: "Enregistrer la matière", exact: true }).click();
+  await expect.poll(savedColor).toBe("#123456");
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+});
+
 test("crée une matière depuis un rendu sans perdre la saisie", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/");
@@ -11,7 +115,7 @@ test("crée une matière depuis un rendu sans perdre la saisie", async ({ page }
   await dialog.getByLabel("Date et heure limites").fill("2027-01-20T18:00");
   await dialog.getByRole("button", { name: "Créer une matière", exact: true }).click();
   await dialog.getByLabel("Nom de la matière").fill("Histoire du cinéma");
-  await dialog.getByLabel("Couleur de la matière").fill("#315b8a");
+  await dialog.getByRole("radio", { name: "Bleu", exact: true }).check();
   await dialog.getByRole("button", { name: "Créer la matière", exact: true }).click();
   await expect(dialog.getByLabel("Matière", { exact: false }).first()).toHaveValue("Histoire du cinéma");
   await expect(dialog.getByLabel("Titre du rendu")).toHaveValue("Dossier avec une nouvelle matière");
@@ -71,7 +175,8 @@ test("crée une matière avec sa couleur, la sélectionne dans un rendu et peut 
   await page.getByRole("button", { name: "Mes matières", exact: true }).click();
   await page.getByRole("button", { name: "Ajouter", exact: true }).click();
   await page.getByLabel("Nom de la matière").fill("Philosophie");
-  await page.getByLabel("Couleur de la matière").fill("#a35b28");
+  await page.getByText("Autre couleur", { exact: true }).click();
+  await page.getByLabel("Couleur personnalisée").fill("#a35b28");
   await page.getByRole("button", { name: "Créer la matière" }).click();
   await expect(page.getByText("Philosophie", { exact: true })).toBeVisible();
 

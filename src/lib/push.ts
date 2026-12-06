@@ -1,5 +1,6 @@
 import webpush from "web-push";
 import { ECDH } from "node:crypto";
+import type { ReminderPayload } from "./notifications";
 
 export function validPushKeys(keys: { p256dh: string; auth: string }) {
   try {
@@ -19,13 +20,14 @@ export function pushConfiguration() {
   return publicKey && privateKey && subject ? { publicKey, privateKey, subject } : null;
 }
 
-export async function sendPush(subscription: { endpoint: string; p256dh: string; auth: string }, payload: { body: string; tag: string; url: string }) {
+export async function sendPush(subscription: { endpoint: string; p256dh: string; auth: string }, payload: ReminderPayload) {
   const configuration = pushConfiguration();
   if (!configuration) throw new Error("Web Push is not configured.");
+  const { ttl = 7200, urgency = "normal", ...message } = payload;
   await webpush.sendNotification(
     { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
-    JSON.stringify(payload),
-    { vapidDetails: configuration, TTL: 7200, urgency: "normal", timeout: 10_000 },
+    JSON.stringify(message),
+    { vapidDetails: configuration, TTL: ttl, urgency, timeout: 10_000 },
   );
 }
 

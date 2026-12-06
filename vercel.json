@@ -1,5 +1,11 @@
 {
-  "crons": [
-    { "path": "/api/cron/reminders", "schedule": "0 8 * * *" }
-  ]
+  "schedules": {
+    "en-marge-reminders": {
+      "path": "/api/cron/reminders",
+      "requestMethod": "GET",
+      "schedule": "*/15 8-21 * * *",
+      "timezone": "Europe/Paris",
+      "jitter": 15
+    }
+  }
 }

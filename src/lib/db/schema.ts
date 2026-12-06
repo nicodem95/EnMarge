@@ -25,10 +25,11 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
 export const pushDeliveries = pgTable("push_deliveries", {
   subscriptionId: uuid("subscription_id").notNull().references(() => pushSubscriptions.id, { onDelete: "cascade" }),
   day: varchar("day", { length: 10 }).notNull(),
+  eventKey: text("event_key").notNull().default("daily"),
   status: varchar("status", { length: 16 }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  primaryKey({ columns: [table.subscriptionId, table.day] }),
+  primaryKey({ columns: [table.subscriptionId, table.day, table.eventKey] }),
 ]);
 
 export const accounts = pgTable("accounts", {

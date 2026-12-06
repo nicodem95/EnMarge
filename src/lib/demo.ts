@@ -80,13 +80,32 @@ export const reportStepSchema = z.object({
   }, "Choisis une date valide."),
 });
 
-const subjectColors = ["#8c3158", "#315b8a", "#3f765a", "#9c5c20", "#69438d"];
+export const subjectColors = [
+  { name: "Framboise", color: "#8c3158" },
+  { name: "Bleu", color: "#315b8a" },
+  { name: "Sauge", color: "#3f765a" },
+  { name: "Ocre", color: "#9c5c20" },
+  { name: "Violet", color: "#69438d" },
+  { name: "Rose", color: "#cf7197" },
+  { name: "Corail", color: "#cc705b" },
+  { name: "Turquoise", color: "#277f89" },
+  { name: "Indigo", color: "#535bb1" },
+  { name: "Olive", color: "#858849" },
+  { name: "Bordeaux", color: "#662e3f" },
+  { name: "Gris", color: "#77808e" },
+];
+
+export function nextSubjectColor(subjects: Pick<Subject, "color">[]): string {
+  const used = new Set(subjects.map((subject) => subject.color.toLowerCase()));
+  return subjectColors.find((choice) => !used.has(choice.color))?.color
+    ?? subjectColors[subjects.length % subjectColors.length].color;
+}
 
 export function subjectsForAssignments(assignments: Assignment[]): Subject[] {
   const names = [...new Set(assignments.map((assignment) => assignment.subject.trim()).filter(Boolean))];
   return names.map((name, index) => ({
     name,
-    color: subjectColors[index % subjectColors.length],
+    color: subjectColors[index % subjectColors.length].color,
     archived: false,
   }));
 }
@@ -97,7 +116,7 @@ export function mergeAssignmentSubjects(subjects: Subject[], assignments: Assign
   for (const subject of subjectsForAssignments(assignments)) {
     const normalized = subject.name.toLocaleLowerCase("fr");
     if (!known.has(normalized)) {
-      merged.push({ ...subject, color: subjectColors[merged.length % subjectColors.length] });
+      merged.push({ ...subject, color: subjectColors[merged.length % subjectColors.length].color });
       known.add(normalized);
     }
   }
@@ -131,7 +150,7 @@ export function mondayOf(date: Date): Date {
   return addDays(date, -((date.getDay() + 6) % 7));
 }
 
-export function dayLoad(assignments: Assignment[], date: string) {
+export function dayLoad(assignments: { steps: Pick<Step, "date" | "done" | "durationMinutes">[] }[], date: string) {
   const steps = assignments.flatMap((assignment) => assignment.steps)
     .filter((step) => step.date === date && !step.done);
   return {

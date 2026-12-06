@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { notificationSettingsSchema, reminderDays } from "@/lib/notifications";
-import type { Assignment } from "@/lib/demo";
+import { dayLoad, formatDuration, formatLoad, type Assignment } from "@/lib/demo";
 
 function subscribeInstalled(onChange: () => void) {
   const query = window.matchMedia("(display-mode: standalone)");
@@ -155,7 +155,7 @@ export function PwaProfile({ userId, assignments, onOpen }: {
       setSubscription(current);
       await saveSubscription(current, "POST");
       setEnabled(true);
-      setMessage("Rappels activés sur cet appareil. Ils seront envoyés le matin s’il y a un rendu aujourd’hui ou demain.");
+      setMessage("Rappels activés : programme du jour vers 9 h, veille du dépôt vers 18 h et échéance proche. Aucun envoi entre 22 h et 8 h.");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Impossible d’activer les rappels.");
     } finally { operation.current = false; setBusy(false); }
@@ -179,6 +179,8 @@ export function PwaProfile({ userId, assignments, onOpen }: {
   const tomorrow = reminderDays(new Date(`${day}T12:00:00Z`)).tomorrow;
   const reminders = assignments.filter((item) => !item.submittedAt && item.deadline.slice(0, 10) <= tomorrow)
     .sort((a, b) => a.deadline.localeCompare(b.deadline));
+  const work = assignments.flatMap((assignment) => assignment.steps
+    .filter((step) => !step.done && step.date === day).map((step) => ({ assignment, step })));
   return <div className="pwa-profile">
     {!installed && <section className="pwa-panel" aria-labelledby="install-heading">
       <h2 id="install-heading">En Marge sur ton iPhone</h2>
@@ -188,8 +190,9 @@ export function PwaProfile({ userId, assignments, onOpen }: {
     </section>}
     <section className="pwa-panel" aria-labelledby="notifications-heading">
       <h2 id="notifications-heading">Tes rappels</h2>
-      <p>Un résumé des rendus du jour et du lendemain, même lorsque l’app est fermée. Pas de rappel si rien n’est à déposer.</p>
-      <p className="muted">Le matin entre 9 h et 11 h environ, heure de Paris/Bruxelles. L’hébergement gratuit ne garantit pas une heure précise. Les titres ne sont pas affichés sur l’écran verrouillé.</p>
+      <p>Ton programme vers 9 h : étapes à faire, durée prévue et dépôts proches. Un rappel la veille du dépôt vers 18 h, puis environ 2 h avant, même lorsque l’app est fermée.</p>
+      <p className="muted">Heure de Paris/Bruxelles. Aucun envoi entre 22 h et 8 h : les rappels rapprochés qui tomberaient la nuit sont avancés au soir. Les horaires peuvent avoir jusqu’à environ 30 minutes de retard ; ils ne sont pas garantis à la minute.</p>
+      <p className="muted">Pas de programme push si rien n’est prévu. Les titres restent privés sur l’écran verrouillé. Une échéance modifiée ou un dépôt effectué actualise les prochains rappels.</p>
       {!userId ? <p>Connecte-toi avec Google pour recevoir tes propres rappels.</p>
         : ios && !installed ? <p>Sur iPhone (iOS 16.4 minimum), ajoute d’abord En Marge à l’écran d’accueil, puis ouvre-la depuis son icône.</p>
         : !supported && !busy ? <p>Les notifications ne sont pas disponibles dans ce navigateur. Sur iPhone, vérifie iOS 16.4 minimum et ouvre l’app installée.</p>
@@ -202,6 +205,11 @@ export function PwaProfile({ userId, assignments, onOpen }: {
       {enabled && !busy && permission === "granted" && <p role="status">Rappels activés sur cet appareil. Une déconnexion arrête ses envois.</p>}
       {error && <><p className="form-error" role="alert">{error}</p><button className="secondary-button" disabled={busy} onClick={() => { setBusy(true); setRetry((value) => value + 1); }}>Réessayer</button></>}
       {message && <p role="status">{message}</p>}
+      <h3>Ton programme aujourd’hui</h3>
+      <p>{formatLoad(dayLoad(assignments, day))}</p>
+      {work.length ? <ul className="reminder-list">{work.map(({ assignment, step }) => <li key={`${assignment.id}-${step.id}`}>
+        <button onClick={() => onOpen(assignment.id)}><strong>{step.title}</strong><span>{assignment.title} · {step.durationMinutes ? formatDuration(step.durationMinutes) : "Sans durée estimée"}</span></button>
+      </li>)}</ul> : <p>Aucune étape à faire planifiée aujourd’hui.</p>}
       <h3>À surveiller dans ton carnet</h3>
       <p className="muted">Accessible même sans autoriser les notifications.</p>
       {reminders.length ? <ul className="reminder-list">{reminders.map((item) => <li key={item.id}>
