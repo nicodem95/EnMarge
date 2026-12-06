@@ -1,4 +1,66 @@
 import { expect, test } from "@playwright/test";
+import { defaultTheme, THEME_STORAGE_KEY } from "../src/lib/theme";
+
+test("affiche une ouverture centrée et accessible sans retarder l’agenda ni masquer la récupération", async ({ browser, baseURL }) => {
+  if (!baseURL) throw new Error("Missing base URL.");
+  const context = await browser.newContext({ baseURL, serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+  await context.addInitScript(({ key, theme }) => localStorage.setItem(key, JSON.stringify(theme)), {
+    key: THEME_STORAGE_KEY, theme: { ...defaultTheme, appearance: "automatique" },
+  });
+  let release: () => void = () => { throw new Error("Opening request gate is not initialized."); };
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const state = { sessionId: "00000000-0000-4000-8000-000000000001", userId: null, isNew: false, claimedGuestSession: false, state: { assignments: [], subjects: [] } };
+  try {
+    await context.route("**/api/auth/session", (route) => route.fulfill({ json: null }));
+    await context.route("**/api/demo-state", async (route) => {
+      await gate;
+      await route.fulfill({ json: state });
+    });
+    const page = await context.newPage();
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const loading = page.getByRole("main");
+    await expect(loading.getByRole("status")).toHaveText("Ouverture de ton espace…");
+    await expect(loading).not.toContainText("démonstration");
+    await expect(page.locator(".loading-icon")).toHaveJSProperty("complete", true);
+    expect(await page.locator(".loading-icon").evaluate((icon: HTMLImageElement) => icon.naturalWidth)).toBeGreaterThan(0);
+    for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 1280, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      await expect(page.locator("body")).toHaveJSProperty("scrollWidth", viewport.width);
+      await expect.poll(async () => {
+        const box = await page.locator(".loading-content").boundingBox();
+        if (!box) throw new Error("Missing opening screen bounds.");
+        return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+      }).toEqual({ x: viewport.width / 2, y: viewport.height / 2 });
+    }
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+    expect(await page.locator(".loading-dots span").first().evaluate((dot) => getComputedStyle(dot).animationName)).toBe("none");
+    release();
+    await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => localStorage.setItem("en-marge-demo-v2", "invalid"));
+    await context.unroute("**/api/demo-state");
+    await context.route("**/api/demo-state", (route) => route.fulfill({ status: 503 }));
+    await page.reload();
+    await expect(loading.getByRole("alert")).toBeVisible();
+    await expect(page.locator(".loading-dots")).toHaveCount(0);
+    const retry = loading.getByRole("button", { name: "Recharger", exact: true });
+    await expect(retry).toBeVisible();
+    const retryBox = await retry.boundingBox();
+    if (!retryBox) throw new Error("Missing recovery button bounds.");
+    expect(retryBox.height).toBeGreaterThanOrEqual(44);
+    await expect(page.getByRole("button", { name: "Réinitialiser la démonstration", exact: true })).toHaveCount(0);
+    await context.unroute("**/api/demo-state");
+    await context.route("**/api/demo-state", (route) => route.fulfill({ json: state }));
+    await retry.click();
+    await expect(page.getByRole("heading", { name: "Ma semaine." })).toBeVisible();
+  } finally {
+    release();
+    await context.close();
+  }
+});
 
 test("consulte les mentions légales sans compte et les retrouve depuis Profil", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -302,6 +364,7 @@ test("modifie un rendu et ses étapes, puis confirme ou annule leur suppression"
 });
 
 test("prévisualise une proposition sans écraser les dates et l’applique seulement après confirmation", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.setFixedTime(new Date(2026, 11, 5, 12));
   await page.goto("/");
   await page.getByRole("button", { name: "Ajouter un rendu" }).click();
@@ -314,7 +377,18 @@ test("prévisualise une proposition sans écraser les dates et l’applique seul
     await detail.getByRole("button", { name: "Ajouter l’étape" }).click();
   }
   await detail.getByLabel("Planifier ou reporter").first().fill("2026-12-07");
-  await detail.getByRole("button", { name: "Proposer une répartition" }).click();
+  const distribute = detail.getByRole("button", { name: "Proposer une répartition" });
+  await distribute.scrollIntoViewIfNeeded();
+  await expect(distribute).toBeInViewport({ ratio: 1 });
+  const buttonBox = await distribute.boundingBox();
+  const stepsBox = await detail.locator(".detail-steps").boundingBox();
+  if (!buttonBox || !stepsBox) throw new Error("Missing distribution button or steps bounds.");
+  expect(buttonBox.height).toBeGreaterThanOrEqual(44);
+  expect(buttonBox.x).toBeGreaterThanOrEqual(0);
+  expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(390);
+  expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(stepsBox.y);
+  await expect(detail).toHaveJSProperty("scrollWidth", await detail.evaluate((sheet) => sheet.clientWidth));
+  await distribute.click();
   await expect(detail.getByText("Vérifie ces dates", { exact: false })).toBeVisible();
   await expect(detail.getByLabel("Planifier ou reporter").nth(1)).toHaveValue("");
   await detail.getByRole("button", { name: "Annuler", exact: true }).click();
@@ -418,41 +492,97 @@ test("signale l’échec d’enregistrement du thème sans changer le choix acti
   await expect(page.locator("html")).toHaveAttribute("data-palette", "cerise");
 });
 
-test("prévisualise et conserve des couleurs libres sans perdre le thème précédent", async ({ page }) => {
-  await page.addInitScript(() => {
-    if (!sessionStorage.getItem("theme-test-loaded")) {
-      localStorage.setItem("en-marge-demo-theme-v1", JSON.stringify({ palette: "lavande", appearance: "sombre" }));
-      sessionStorage.setItem("theme-test-loaded", "1");
+for (const width of [390, 1280]) {
+  test(`prévisualise et conserve des couleurs libres sans perdre le thème précédent à ${width} px`, async ({ browser, baseURL }) => {
+    if (!baseURL) throw new Error("Missing base URL.");
+    const viewport = { width, height: width === 390 ? 664 : 900 };
+    const context = await browser.newContext({
+      baseURL, viewport, screen: { width, height: width === 390 ? 844 : 900 },
+      isMobile: width === 390, hasTouch: width === 390, deviceScaleFactor: 1,
+    });
+    try {
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        if (!sessionStorage.getItem("theme-test-loaded")) {
+          localStorage.setItem("en-marge-demo-theme-v1", JSON.stringify({ palette: "lavande", appearance: "sombre" }));
+          sessionStorage.setItem("theme-test-loaded", "1");
+        }
+      });
+      await page.goto("/");
+      await expect(page.locator("html")).toHaveAttribute("data-palette", "lavande");
+      await page.getByRole("button", { name: "Personnaliser" }).click();
+      const dialog = page.getByRole("dialog");
+      const preview = dialog.getByRole("region", { name: "Aperçu de ton agenda" });
+      await expect(preview.locator(".preview-title")).toHaveText("Ma semaine.");
+      await expect(preview.locator(".preview-next-copy strong")).toHaveText("Analyse filmique");
+      await expect(dialog.locator(".preview-miniature")).toHaveCount(5);
+      await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
+      await dialog.getByRole("radio", { name: /^Cerise/ }).check();
+      await dialog.getByRole("radio", { name: "Clair", exact: true }).check();
+      const light = await preview.locator(".preview-window").evaluate((element) => getComputedStyle(element).backgroundColor);
+      await dialog.getByRole("radio", { name: /^Cerise/ }).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(dialog.getByRole("radio", { name: /^Lavande/ })).toBeChecked();
+      await expect(dialog.getByRole("radio", { name: /^Lavande/ })).toBeFocused();
+      await expect(dialog.locator(".palette-choice input:checked + .palette-card .palette-selected")).toBeVisible();
+      await expect(preview.locator(".preview-window")).not.toHaveCSS("background-color", light);
+      await dialog.getByRole("radio", { name: "Sombre", exact: true }).check();
+      await expect(preview.locator(".preview-window")).toHaveAttribute("data-appearance", "sombre");
+      const matches = await preview.locator(".preview-window").evaluate((element) => getComputedStyle(element).backgroundColor === getComputedStyle(document.body).backgroundColor);
+      expect(matches).toBe(true);
+      const galleryBox = await dialog.locator(".studio-gallery").boundingBox();
+      const previewBox = await preview.boundingBox();
+      const modeBox = await dialog.locator(".studio-mode").boundingBox();
+      if (!galleryBox || !previewBox || !modeBox) throw new Error("Missing appearance layout bounds.");
+      if (width === 390) {
+        // WebKit rounds intersections at fractional CSS pixels.
+        await expect(preview).toBeInViewport({ ratio: 0.999 });
+        expect(galleryBox.y + galleryBox.height).toBeLessThanOrEqual(previewBox.y);
+        expect(previewBox.y + previewBox.height).toBeLessThanOrEqual(modeBox.y);
+      } else {
+        expect(galleryBox.x + galleryBox.width).toBeLessThanOrEqual(previewBox.x);
+      }
+      const done = dialog.getByRole("button", { name: "Terminé" });
+      await expect(done).toBeInViewport({ ratio: 1 });
+      const doneBox = await done.boundingBox();
+      if (!doneBox) throw new Error("Missing appearance completion button.");
+      expect(doneBox.height).toBeGreaterThanOrEqual(44);
+      await dialog.locator(".studio-layout").evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      await expect(dialog.locator(".appearance-help")).toBeInViewport({ ratio: 1 });
+      await expect(done).toBeInViewport({ ratio: 1 });
+      const helpBox = await dialog.locator(".appearance-help").boundingBox();
+      const footerBox = await dialog.locator(".studio-footer").boundingBox();
+      if (!helpBox || !footerBox) throw new Error("Missing final appearance settings or footer.");
+      expect(helpBox.y + helpBox.height).toBeLessThanOrEqual(footerBox.y);
+      const previous = await preview.locator(".preview-window").evaluate((element) => getComputedStyle(element).backgroundColor);
+      await expect(dialog.getByLabel("Couleur principale")).toHaveCount(0);
+      await dialog.getByText("Mes couleurs", { exact: true }).click();
+      await dialog.getByLabel("Couleur principale").fill("#ffcc00");
+      await dialog.getByLabel("Teinte du fond").fill("#0088ff");
+      await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
+      await preview.scrollIntoViewIfNeeded();
+      await expect(preview).toBeInViewport({ ratio: 0.999 });
+      await expect(preview.locator(".preview-window")).not.toHaveCSS("background-color", previous);
+      await expect(done).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByText("Palette personnalisée active")).toBeVisible();
+      await done.click();
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
+      await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
+      await page.getByRole("button", { name: "Personnaliser" }).click();
+      await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#ffcc00");
+      await expect(dialog.getByLabel("Teinte du fond")).toHaveValue("#0088ff");
+      await dialog.getByText("Cerise", { exact: true }).click();
+      await expect(page.locator("html")).toHaveAttribute("data-palette", "cerise");
+      await expect(dialog.getByLabel("Couleur principale")).toHaveCount(0);
+      await dialog.getByText("Mes couleurs", { exact: true }).click();
+      await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
+      await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#ffcc00");
+    } finally {
+      await context.close();
     }
   });
-  await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-palette", "lavande");
-  await page.getByRole("button", { name: "Personnaliser" }).click();
-  const dialog = page.getByRole("dialog");
-  const preview = dialog.getByRole("region", { name: "Aperçu de ton agenda" });
-  await expect(preview.getByText("Cette semaine")).toBeVisible();
-  await expect(preview.getByText("Dissertation : le roman et le réel")).toBeVisible();
-  const previous = await preview.locator(".preview-window").evaluate((element) => getComputedStyle(element).backgroundColor);
-  await dialog.getByLabel("Couleur principale").fill("#ffcc00");
-  await dialog.getByLabel("Teinte du fond").fill("#0088ff");
-  await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
-  await preview.scrollIntoViewIfNeeded();
-  await expect(preview).toBeInViewport();
-  await expect(preview.locator(".preview-window")).not.toHaveCSS("background-color", previous);
-  await expect(dialog.getByText("Palette personnalisée active")).toBeVisible();
-  await dialog.getByRole("button", { name: "Terminé" }).click();
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
-  await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
-  await page.getByRole("button", { name: "Personnaliser" }).click();
-  await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#ffcc00");
-  await expect(dialog.getByLabel("Teinte du fond")).toHaveValue("#0088ff");
-  await dialog.getByText("Cerise", { exact: true }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-palette", "cerise");
-  await dialog.getByText("Mes couleurs", { exact: true }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
-  await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#ffcc00");
-});
+}
 
 test("les réglages restent accessibles sur un petit écran", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
@@ -460,6 +590,7 @@ test("les réglages restent accessibles sur un petit écran", async ({ page }) =
   await page.getByRole("button", { name: "Personnaliser" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Sauge", { exact: true }).click();
+  await dialog.getByText("Mes couleurs", { exact: true }).click();
   await dialog.getByLabel("Couleur principale").fill("#557799");
   await dialog.getByRole("radio", { name: "Sombre" }).check();
   await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
@@ -472,6 +603,7 @@ test("le mode automatique suit l’appareil, conserve les couleurs et respecte l
   await page.goto("/");
   await page.getByRole("button", { name: "Personnaliser" }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByText("Mes couleurs", { exact: true }).click();
   await dialog.getByLabel("Couleur principale").fill("#557799");
   await dialog.getByLabel("Teinte du fond").fill("#ccaa66");
   await dialog.getByRole("radio", { name: "Automatique" }).check();
@@ -532,7 +664,7 @@ test("garde un contraste lisible pour chaque ambiance en clair et sombre", async
           const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
           return (values[0] + 0.05) / (values[1] + 0.05);
         };
-        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".next-deadline-date", ".next-deadline-copy strong", ".next-deadline-copy small", ".day-load", ".task-duration", ".demo-notice"]
+        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".next-deadline-date", ".next-deadline-copy strong", ".next-deadline-copy small", ".day-load", ".task-duration", ".demo-notice", ".studio-preview .preview-window", ".studio-preview .preview-day-selected", ".studio-preview .preview-next-copy strong", ".studio-preview .preview-task strong", ".studio-preview .preview-task small"]
           .map((selector) => {
             const [foreground, background] = colors(selector);
             return { selector, ratio: contrast(foreground, background) };

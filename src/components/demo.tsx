@@ -1,6 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
+import Image from "next/image";
 import Link from "next/link";
 import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -199,6 +200,43 @@ function SubjectForm({ subject, subjects, onSubmit, onCancel, formError, storage
         <button className="secondary-button" type="button" onClick={onCancel}>{cancelLabel}</button>
       </div>
     </form>
+  );
+}
+
+function ThemePreview({ theme, appearance, miniature = false }: {
+  theme: Theme;
+  appearance: "clair" | "sombre";
+  miniature?: boolean;
+}) {
+  return (
+    <span
+      className={`theme-sample preview-window${miniature ? " preview-miniature" : ""}`}
+      data-palette={theme.palette}
+      data-appearance={appearance}
+      style={{
+        ...(theme.palette === "personnalise" ? customThemeTokens({ ...theme, appearance }) : {}),
+        backgroundColor: "var(--paper)", color: "var(--ink)",
+      }}
+      aria-hidden={miniature || undefined}
+    >
+      {miniature && <span className="wordmark preview-wordmark">en marge<span>.</span></span>}
+      {!miniature && <span className="preview-title">Ma <em>semaine.</em></span>}
+      <span className="preview-days">
+        <span className="preview-day preview-day-selected"><span>Lun. <strong>7</strong></span><small>45 min</small></span>
+        <span className="preview-day"><span>Mar. <strong>8</strong></span><small>30 min</small></span>
+        <span className="preview-day"><span>Mer. <strong>9</strong></span><small>Libre</small></span>
+      </span>
+      <span className="preview-next">
+        <span className="preview-next-label">Prochain rendu</span>
+        <span className="preview-next-date">12<small>déc.</small></span>
+        <span className="preview-next-copy"><strong>Analyse filmique</strong>{!miniature && <small>Études cinématographiques</small>}</span>
+      </span>
+      {!miniature && <span className="preview-task">
+        <span className="preview-check" aria-hidden="true" />
+        <span><strong>Relire mes notes</strong><small>Analyse filmique</small></span>
+        <span className="preview-duration">45 min</span>
+      </span>}
+    </span>
   );
 }
 
@@ -896,11 +934,19 @@ export function Demo() {
   }
 
   if (!assignments || !subjects || !today) {
+    const openingError = storageError || databaseError || authError;
     return (
       <main className="loading">
-        <p className="wordmark">en marge<span>.</span></p>
-        <p>{storageError || databaseError || authError || "Ouverture de la démonstration…"}</p>
-        {storageError && <button className="text-button" onClick={() => window.location.reload()}>Recharger</button>}
+        <div className="loading-content">
+          <Image className="loading-icon" src="/icon.svg" width={80} height={80} alt="" loading="eager" />
+          <h1 className="wordmark">en marge<span>.</span></h1>
+          <p className="loading-tagline">Organise tes semaines.<br />Vis le reste.</p>
+          <p className="loading-message" role={openingError ? "alert" : "status"}>
+            {!openingError && <span className="loading-dots" aria-hidden="true"><span /><span /><span /></span>}
+            <span>{openingError || "Ouverture de ton espace…"}</span>
+          </p>
+          {storageError && <button className="secondary-button" onClick={() => window.location.reload()}>Recharger</button>}
+        </div>
       </main>
     );
   }
@@ -1194,64 +1240,61 @@ export function Demo() {
               <div><p className="eyebrow">EN MARGE / RÉGLAGES</p><Dialog.Title>Apparence</Dialog.Title></div>
               <Dialog.Close className="icon-button" aria-label="Fermer"><X size={20} /></Dialog.Close>
             </div>
-            <Dialog.Description className="sheet-description">Personnalise ton agenda. Tes choix sont enregistrés sur cet appareil.</Dialog.Description>
+            <Dialog.Description className="sheet-description">Un thème pour ton agenda, enregistré sur cet appareil.</Dialog.Description>
             <div className="studio-layout">
-              <section className="studio-preview" aria-label="Aperçu de ton agenda">
-                <div className="preview-label"><span>APERÇU DE L’AGENDA</span><span>EN DIRECT</span></div>
-                <div className="preview-window">
-                  <div className="preview-calendar-heading"><strong>Cette semaine</strong><span>{dateLabel(selected, { weekday: "long", day: "numeric", month: "long" })}</span></div>
-                  <div className="preview-task">
-                    <span className="preview-check" aria-hidden="true" />
-                    <span><strong>{daySteps[0]?.step.title ?? "Rien de planifié pour ce jour"}</strong><small><span className="subject-inline" style={subjectStyle(daySteps[0]?.assignment.subject ?? "", subjects)}>{daySteps[0]?.assignment.subject || "Programme du jour"}</span></small></span>
-                  </div>
-                  <div className="preview-next"><span>PROCHAIN RENDU{upcoming[0] ? ` · ${deadlineLabel(upcoming[0].deadline)}` : ""}</span><strong>{upcoming[0]?.title ?? "Aucun rendu à déposer"}</strong></div>
-                </div>
-              </section>
-              <div className="studio-controls">
+              <div className="studio-gallery">
                 <fieldset className="theme-fieldset">
                   <legend>Palette</legend>
                   <div className="palette-grid">
                     {palettes.map((palette) => (
-                      <label className="palette-choice" key={palette.id}>
+                      <label className="palette-choice" key={palette.id} onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" })}>
                         <input type="radio" name="palette" value={palette.id} checked={theme.palette === palette.id} onChange={() => saveTheme({ ...theme, palette: palette.id })} />
                         <span className="palette-card">
-                          <span className="palette-art" style={{ backgroundColor: palette.colors[0], color: palette.colors[1] }} aria-hidden="true"><span>Aa</span><i style={{ backgroundColor: palette.colors[1] }} /></span>
-                          <span className="palette-name"><strong>{palette.name}</strong><small>{palette.description}</small></span>
+                          <ThemePreview theme={{ ...theme, palette: palette.id }} appearance={resolvedAppearance} miniature />
+                          <span className="palette-name"><strong>{palette.name}</strong><small className="sr-only">{palette.description}</small></span>
                           <span className="palette-selected" aria-hidden="true"><Check size={14} /></span>
                         </span>
                       </label>
                     ))}
-                    <label className="palette-choice custom-palette">
+                    <label className="palette-choice custom-palette" onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest", inline: "center" })}>
                       <input type="radio" name="palette" value="personnalise" checked={theme.palette === "personnalise"} onChange={() => saveTheme({ ...theme, palette: "personnalise" })} />
                       <span className="palette-card">
-                        <span className="palette-art custom-art" aria-hidden="true"><i style={{ backgroundColor: theme.custom.background }} /><i style={{ backgroundColor: theme.custom.accent }} /></span>
-                        <span className="palette-name"><strong>Mes couleurs</strong><small>Palette personnalisée</small></span>
+                        <ThemePreview theme={{ ...theme, palette: "personnalise" }} appearance={resolvedAppearance} miniature />
+                        <span className="palette-name"><strong>Mes couleurs</strong><small className="sr-only">Palette personnalisée</small></span>
                         <span className="palette-selected" aria-hidden="true"><Check size={14} /></span>
                       </span>
                     </label>
                   </div>
                 </fieldset>
-                <fieldset className="theme-fieldset">
+              </div>
+              <div className="studio-agenda">
+                <section className="studio-preview" aria-label="Aperçu de ton agenda">
+                  <div className="preview-label"><span>APERÇU / EXEMPLE</span><span>EN DIRECT</span></div>
+                  <ThemePreview theme={theme} appearance={resolvedAppearance} />
+                </section>
+                {theme.palette === "personnalise" && <fieldset className="theme-fieldset studio-colors">
                   <legend>Couleurs personnalisées</legend>
                   <p className="color-description">Les teintes sont ajustées pour préserver la lisibilité.</p>
                   <div className="color-choices">
                     <label className="color-choice"><span><strong>Couleur principale</strong><small>Accents et boutons</small></span><span className="color-value">{theme.custom.accent.toUpperCase()}</span><input type="color" aria-label="Couleur principale" value={theme.custom.accent} onChange={(event) => saveTheme({ ...theme, palette: "personnalise", custom: { ...theme.custom, accent: event.target.value } })} /></label>
                     <label className="color-choice"><span><strong>Teinte du fond</strong><small>Fond de l’agenda</small></span><span className="color-value">{theme.custom.background.toUpperCase()}</span><input type="color" aria-label="Teinte du fond" value={theme.custom.background} onChange={(event) => saveTheme({ ...theme, palette: "personnalise", custom: { ...theme.custom, background: event.target.value } })} /></label>
                   </div>
-                  {theme.palette === "personnalise" && <p className="custom-active">Palette personnalisée active</p>}
-                </fieldset>
-                <fieldset className="theme-fieldset">
+                  <p className="custom-active">Palette personnalisée active</p>
+                </fieldset>}
+                <fieldset className="theme-fieldset studio-mode">
                   <legend>Mode d’affichage</legend>
                   <div className="appearance-choices">
-                    <label><input type="radio" name="appearance" value="clair" checked={theme.appearance === "clair"} onChange={() => saveTheme({ ...theme, appearance: "clair" })} /> Clair</label>
-                    <label><input type="radio" name="appearance" value="sombre" checked={theme.appearance === "sombre"} onChange={() => saveTheme({ ...theme, appearance: "sombre" })} /> Sombre</label>
-                    <label className="appearance-auto"><input type="radio" name="appearance" value="automatique" checked={theme.appearance === "automatique"} onChange={() => saveTheme({ ...theme, appearance: "automatique" })} /> Automatique</label>
+                    <label><input type="radio" name="appearance" value="clair" checked={theme.appearance === "clair"} onChange={() => saveTheme({ ...theme, appearance: "clair" })} /><span>Clair</span></label>
+                    <label><input type="radio" name="appearance" value="sombre" checked={theme.appearance === "sombre"} onChange={() => saveTheme({ ...theme, appearance: "sombre" })} /><span>Sombre</span></label>
+                    <label><input type="radio" name="appearance" value="automatique" checked={theme.appearance === "automatique"} onChange={() => saveTheme({ ...theme, appearance: "automatique" })} /><span>Automatique</span></label>
                   </div>
                   <p className="appearance-help">Automatique suit les réglages clair ou sombre de ton appareil, y compris leur programmation.</p>
                 </fieldset>
-                {themeError && <p className="form-error" role="alert">{themeError}</p>}
-                <Dialog.Close className="primary-button theme-done">Terminé</Dialog.Close>
               </div>
+            </div>
+            <div className="studio-footer">
+              {themeError && <p className="form-error" role="alert">{themeError}</p>}
+              <Dialog.Close className="primary-button theme-done">Terminé</Dialog.Close>
             </div>
           </Dialog.Content>
         </Dialog.Portal>
@@ -1308,6 +1351,46 @@ export function Demo() {
             <div className="detail-heading"><h3>Étapes de travail</h3><span>{active.steps.length ? status(active) : "Facultatives"}</span></div>
             {active.steps.length > 1 && <p className="step-order-help">Déplace la poignée (appui long sur mobile) ou utilise les flèches. Les dates restent inchangées.</p>}
             {active.steps.length === 0 && <p className="empty-inline">Pas d’étapes pour le moment. Tu peux aussi terminer ce rendu directement.</p>}
+            {active.steps.some((step) => !step.done && !step.date) && !active.finished && !active.submittedAt && (
+              <div className="planning-assist">
+                <button className="secondary-button" onClick={() => {
+                  const suggested = proposeStepDates(active, new Date());
+                  if (suggested.length) {
+                    setProposal(suggested);
+                    setProposalError("");
+                  } else {
+                    setProposal(null);
+                    setProposalError("Impossible de proposer des dates : l’échéance est déjà passée.");
+                  }
+                }}>Proposer une répartition</button>
+                <p>Répartit les étapes non planifiées jusqu’à la veille du rendu, ou aujourd’hui si l’échéance est aujourd’hui, sans modifier les dates déjà choisies.</p>
+                {proposalError && <p className="form-error" role="alert">{proposalError}</p>}
+                {proposal && <>
+                  <ul className="proposal-list">
+                    {proposal.map(({ stepId, date }) => <li key={stepId}><span>{active.steps.find((step) => step.id === stepId)?.title}</span><strong>{dateLabel(date, { weekday: "short", day: "numeric", month: "short" })}</strong></li>)}
+                  </ul>
+                  <p>Vérifie ces dates : la proposition ne tient pas compte de ta disponibilité ni des autres tâches.</p>
+                  <div className="step-edit-actions">
+                    <button className="secondary-button" onClick={() => {
+                      const current = proposeStepDates(active, new Date());
+                      if (JSON.stringify(current) !== JSON.stringify(proposal)) {
+                        setProposal(null);
+                        setProposalError("La proposition n’est plus à jour. Demande de nouvelles dates.");
+                        return;
+                      }
+                      updateAssignment(active.id, (item) => ({
+                        ...item,
+                        steps: item.steps.map((step) => {
+                          const suggested = proposal.find((entry) => entry.stepId === step.id);
+                          return suggested ? { ...step, date: suggested.date } : step;
+                        }),
+                      }));
+                    }}>Appliquer ces dates</button>
+                    <button className="secondary-button" onClick={() => setProposal(null)}>Annuler</button>
+                  </div>
+                </>}
+              </div>
+            )}
             <DndContext
               sensors={sortSensors}
               collisionDetection={closestCenter}
@@ -1398,46 +1481,6 @@ export function Demo() {
               {stepError && !editingStep && <p className="form-error" role="alert">{stepError}</p>}
               <button type="submit" className="primary-button" disabled={reportBusy}>Ajouter l’étape</button>
             </form>
-            {active.steps.some((step) => !step.done && !step.date) && !active.finished && !active.submittedAt && (
-              <div className="planning-assist">
-                <button className="secondary-button" onClick={() => {
-                  const suggested = proposeStepDates(active, new Date());
-                  if (suggested.length) {
-                    setProposal(suggested);
-                    setProposalError("");
-                  } else {
-                    setProposal(null);
-                    setProposalError("Impossible de proposer des dates : l’échéance est déjà passée.");
-                  }
-                }}>Proposer une répartition</button>
-                <p>Répartit les étapes non planifiées jusqu’à la veille du rendu, ou aujourd’hui si l’échéance est aujourd’hui, sans modifier les dates déjà choisies.</p>
-                {proposalError && <p className="form-error" role="alert">{proposalError}</p>}
-                {proposal && <>
-                  <ul className="proposal-list">
-                    {proposal.map(({ stepId, date }) => <li key={stepId}><span>{active.steps.find((step) => step.id === stepId)?.title}</span><strong>{dateLabel(date, { weekday: "short", day: "numeric", month: "short" })}</strong></li>)}
-                  </ul>
-                  <p>Vérifie ces dates : la proposition ne tient pas compte de ta disponibilité ni des autres tâches.</p>
-                  <div className="step-edit-actions">
-                    <button className="secondary-button" onClick={() => {
-                      const current = proposeStepDates(active, new Date());
-                      if (JSON.stringify(current) !== JSON.stringify(proposal)) {
-                        setProposal(null);
-                        setProposalError("La proposition n’est plus à jour. Demande de nouvelles dates.");
-                        return;
-                      }
-                      updateAssignment(active.id, (item) => ({
-                        ...item,
-                        steps: item.steps.map((step) => {
-                          const suggested = proposal.find((entry) => entry.stepId === step.id);
-                          return suggested ? { ...step, date: suggested.date } : step;
-                        }),
-                      }));
-                    }}>Appliquer ces dates</button>
-                    <button className="secondary-button" onClick={() => setProposal(null)}>Annuler</button>
-                  </div>
-                </>}
-              </div>
-            )}
             <div className="status-actions">
               <label><input type="checkbox" disabled={reportBusy} checked={active.finished} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, finished: event.target.checked }))} /> Travail terminé</label>
               <label><input type="checkbox" disabled={reportBusy} checked={Boolean(active.submittedAt)} onChange={(event) => updateAssignment(active.id, (item) => ({ ...item, submittedAt: event.target.checked ? new Date().toISOString() : null }))} /> Dépôt effectué</label>
