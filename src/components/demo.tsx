@@ -996,7 +996,6 @@ export function Demo() {
               <span className="google-mark" aria-hidden="true">G</span><span>Google</span>
             </button>
           )}
-          <button className="theme-trigger" onClick={() => setThemeOpen(true)} aria-label="Personnaliser"><Palette size={18} /><span>Personnaliser</span></button>
         </div>
       </header>
 

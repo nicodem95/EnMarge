@@ -462,7 +462,9 @@ test("personnalise l’ambiance et le mode, puis conserve le choix sans effacer 
   await page.getByRole("button", { name: "Créer le rendu" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Fermer" }).click();
 
-  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await expect(page.getByRole("banner").getByRole("button", { name: "Personnaliser" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Apparence", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Bleu électrique", { exact: true }).click();
   await dialog.getByRole("radio", { name: "Sombre" }).check();
@@ -474,7 +476,8 @@ test("personnalise l’ambiance et le mode, puis conserve le choix sans effacer 
   await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
   await page.getByRole("button", { name: "Rendus", exact: true }).click();
   await expect(page.getByRole("button", { name: /Mon rendu conservé/ })).toBeVisible();
-  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Apparence", exact: true }).click();
   await expect(dialog.getByRole("radio", { name: /Bleu électrique/ })).toBeChecked();
   await expect(dialog.getByRole("radio", { name: "Sombre" })).toBeChecked();
 });
@@ -484,7 +487,8 @@ test("signale l’échec d’enregistrement du thème sans changer le choix acti
     Storage.prototype.setItem = () => { throw new Error("Stockage indisponible"); };
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Apparence", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Lavande", { exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("Impossible d’enregistrer ce thème");
@@ -510,7 +514,19 @@ for (const width of [390, 1280]) {
       });
       await page.goto("/");
       await expect(page.locator("html")).toHaveAttribute("data-palette", "lavande");
-      await page.getByRole("button", { name: "Personnaliser" }).click();
+      await page.getByRole("button", { name: "Profil", exact: true }).click();
+      const appearanceButton = page.getByRole("button", { name: "Apparence", exact: true });
+      await expect(appearanceButton).toBeVisible();
+      if (width === 390) {
+        const appearanceBox = await appearanceButton.boundingBox();
+        if (!appearanceBox) throw new Error("Missing profile appearance button.");
+        expect(appearanceBox.x).toBeGreaterThanOrEqual(0);
+        expect(appearanceBox.y).toBeGreaterThanOrEqual(0);
+        expect(appearanceBox.x + appearanceBox.width).toBeLessThanOrEqual(viewport.width);
+        expect(appearanceBox.y + appearanceBox.height).toBeLessThanOrEqual(viewport.height);
+        expect(appearanceBox.height).toBeGreaterThanOrEqual(44);
+      }
+      await appearanceButton.click();
       const dialog = page.getByRole("dialog");
       const preview = dialog.getByRole("region", { name: "Aperçu de ton agenda" });
       await expect(preview.locator(".preview-title")).toHaveText("Ma semaine.");
@@ -569,7 +585,8 @@ for (const width of [390, 1280]) {
       await page.reload();
       await expect(page.locator("html")).toHaveAttribute("data-palette", "personnalise");
       await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
-      await page.getByRole("button", { name: "Personnaliser" }).click();
+      await page.getByRole("button", { name: "Profil", exact: true }).click();
+      await page.getByRole("button", { name: "Apparence", exact: true }).click();
       await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#ffcc00");
       await expect(dialog.getByLabel("Teinte du fond")).toHaveValue("#0088ff");
       await dialog.getByText("Cerise", { exact: true }).click();
@@ -587,7 +604,8 @@ for (const width of [390, 1280]) {
 test("les réglages restent accessibles sur un petit écran", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Apparence", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Sauge", { exact: true }).click();
   await dialog.getByText("Mes couleurs", { exact: true }).click();
@@ -601,7 +619,8 @@ test("les réglages restent accessibles sur un petit écran", async ({ page }) =
 test("le mode automatique suit l’appareil, conserve les couleurs et respecte le choix manuel", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
-  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Apparence", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Mes couleurs", { exact: true }).click();
   await dialog.getByLabel("Couleur principale").fill("#557799");
@@ -616,7 +635,8 @@ test("le mode automatique suit l’appareil, conserve les couleurs et respecte l
   await dialog.getByRole("button", { name: "Terminé" }).click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-appearance", "sombre");
-  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Apparence", exact: true }).click();
   await expect(dialog.getByRole("radio", { name: "Automatique" })).toBeChecked();
   await expect(dialog.getByLabel("Couleur principale")).toHaveValue("#557799");
   await expect(dialog.getByLabel("Teinte du fond")).toHaveValue("#ccaa66");
@@ -632,7 +652,8 @@ test("le mode automatique suit l’appareil, conserve les couleurs et respecte l
 
 test("garde un contraste lisible pour chaque ambiance en clair et sombre", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Personnaliser" }).click();
+  await page.getByRole("button", { name: "Profil", exact: true }).click();
+  await page.getByRole("button", { name: "Apparence", exact: true }).click();
   const dialog = page.getByRole("dialog");
   for (const appearance of ["Clair", "Sombre"]) {
     await dialog.getByRole("radio", { name: appearance }).check();
@@ -664,7 +685,7 @@ test("garde un contraste lisible pour chaque ambiance en clair et sombre", async
           const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
           return (values[0] + 0.05) / (values[1] + 0.05);
         };
-        return ["body", ".sheet", ".theme-trigger", ".day-button.selected", ".next-deadline-date", ".next-deadline-copy strong", ".next-deadline-copy small", ".day-load", ".task-duration", ".demo-notice", ".studio-preview .preview-window", ".studio-preview .preview-day-selected", ".studio-preview .preview-next-copy strong", ".studio-preview .preview-task strong", ".studio-preview .preview-task small"]
+        return ["body", ".sheet", ".profile-actions .secondary-button", ".subjects-section .muted", ".demo-notice", ".studio-preview .preview-window", ".studio-preview .preview-day-selected", ".studio-preview .preview-next-copy strong", ".studio-preview .preview-next-copy small", ".studio-preview .preview-task strong", ".studio-preview .preview-task small", ".studio-preview .preview-duration"]
           .map((selector) => {
             const [foreground, background] = colors(selector);
             return { selector, ratio: contrast(foreground, background) };
