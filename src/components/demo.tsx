@@ -271,6 +271,7 @@ export function Demo() {
   const [today, setToday] = useState<Date | null>(null);
   const [selected, setSelected] = useState("");
   const [tab, setTab] = useState<"agenda" | "rendus" | "profil" | "matieres">("agenda");
+  const [rendusView, setRendusView] = useState<"todo" | "submitted">("todo");
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -928,7 +929,10 @@ export function Demo() {
       setFormError("");
       setCreating(false);
       setEditing(false);
-      if (!existing) setTab("rendus");
+      if (!existing) {
+        setTab("rendus");
+        setRendusView("todo");
+      }
       setActiveId(result.data.id);
     }
   }
@@ -958,7 +962,10 @@ export function Demo() {
     assignment.steps.filter((step) => step.date === selected).map((step) => ({ assignment, step })),
   );
   const upcoming = [...assignments].filter((item) => !item.submittedAt).sort((a, b) => a.deadline.localeCompare(b.deadline));
+  const submittedAssignments = [...assignments].filter((item) => item.submittedAt).sort((a, b) => a.deadline.localeCompare(b.deadline));
+  const rendusList = rendusView === "submitted" ? submittedAssignments : upcoming;
   const active = assignments.find((item) => item.id === activeId);
+  const unscheduledCount = active ? active.steps.filter((step) => !step.done && !step.date).length : 0;
   const suggestion = suggestMove(assignments, selected, days.map(localDate), today);
   const suggestedAssignment = suggestion && assignments.find((assignment) => assignment.id === suggestion.assignmentId);
   const suggestedStep = suggestedAssignment?.steps.find((step) => step.id === suggestion?.stepId);
@@ -1111,8 +1118,12 @@ export function Demo() {
           <section className="assignments-section">
             <h1>Mes <em>rendus.</em></h1>
             <p className="muted">Les sujets, les étapes et les dates qui comptent.</p>
+            <div className="segmented" role="group" aria-label="Afficher les rendus">
+              <button className={rendusView === "todo" ? "selected" : ""} aria-pressed={rendusView === "todo"} onClick={() => setRendusView("todo")}>À déposer <small>{upcoming.length}</small></button>
+              <button className={rendusView === "submitted" ? "selected" : ""} aria-pressed={rendusView === "submitted"} onClick={() => setRendusView("submitted")}>Déposés <small>{submittedAssignments.length}</small></button>
+            </div>
             <div className="assignment-list">
-              {[...assignments].sort((a, b) => a.deadline.localeCompare(b.deadline)).map((item) => (
+              {rendusList.map((item) => (
                 <button className="assignment-card" key={item.id} onClick={() => setActiveId(item.id)}>
                   <span className="assignment-date"><strong>{dateLabel(item.deadline, { day: "2-digit" })}</strong><span>{dateLabel(item.deadline, { month: "short" })}</span><small>{item.deadline.slice(11).replace(":", "h")}</small></span>
                   <span className="assignment-copy">
@@ -1124,6 +1135,7 @@ export function Demo() {
                 </button>
               ))}
             </div>
+            {rendusList.length === 0 && <p className="empty-inline">{rendusView === "submitted" ? "Aucun rendu déposé pour le moment. Coche « Dépôt effectué » dans un rendu pour le retrouver ici." : "Aucun rendu à déposer."}</p>}
           </section>
         ) : tab === "profil" ? (
           <section className="subjects-section">
@@ -1354,7 +1366,7 @@ export function Demo() {
             <div className="detail-heading"><h3>Étapes de travail</h3><span>{active.steps.length ? status(active) : "Facultatives"}</span></div>
             {active.steps.length > 1 && <p className="step-order-help">Déplace la poignée (appui long sur mobile) ou utilise les flèches. Les dates restent inchangées.</p>}
             {active.steps.length === 0 && <p className="empty-inline">Pas d’étapes pour le moment. Tu peux aussi terminer ce rendu directement.</p>}
-            {active.steps.some((step) => !step.done && !step.date) && !active.finished && !active.submittedAt && (
+            {unscheduledCount > 0 && !active.finished && !active.submittedAt && (
               <div className="planning-assist">
                 <button className="secondary-button" onClick={() => {
                   const suggested = proposeStepDates(active, new Date());
@@ -1365,7 +1377,7 @@ export function Demo() {
                     setProposal(null);
                     setProposalError("Impossible de proposer des dates : l’échéance est déjà passée.");
                   }
-                }}>Proposer une répartition</button>
+                }}>{unscheduledCount === 1 ? "Répartir l’étape sans date" : `Répartir les ${unscheduledCount} étapes sans date`}</button>
                 <p>Répartit les étapes non planifiées jusqu’à la veille du rendu, ou aujourd’hui si l’échéance est aujourd’hui, sans modifier les dates déjà choisies.</p>
                 {proposalError && <p className="form-error" role="alert">{proposalError}</p>}
                 {proposal && <>
