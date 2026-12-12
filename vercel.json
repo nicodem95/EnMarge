@@ -6,6 +6,12 @@
       "schedule": "*/15 8-21 * * *",
       "timezone": "Europe/Paris",
       "jitter": 15
+    },
+    "en-marge-auto-report": {
+      "path": "/api/cron/reminders",
+      "requestMethod": "GET",
+      "schedule": "0 0 * * *",
+      "timezone": "Europe/Paris"
     }
   }
 }

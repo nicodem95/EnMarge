@@ -424,6 +424,8 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--cherry);
 .subject-archived { background: var(--subtle); }
 .error-banner, .form-error { padding: 12px; background: #fce6e6; border-radius: 10px; color: #8d1732; line-height: 1.5; }
 .error-banner { margin-top: 14px; }
+.rollover-banner { margin-top: 14px; padding: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 10px; color: var(--ink); line-height: 1.45; }
+.rollover-banner .text-button { flex: none; min-height: 44px; }
 .loading { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: max(32px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
 .loading-content { width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .loading-icon { border-radius: 22px; margin-bottom: 24px; }

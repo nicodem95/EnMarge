@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, assignmentSchema, dayLoad, deadlineWarning, demoAssignments, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, nextSubjectColor, proposeStepDates, reportStepSchema, stepSchema, subjectColors, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema, suggestMove } from "./demo";
+import { addDays, assignmentSchema, dayLoad, deadlineWarning, demoAssignments, formatLoad, localDate, mergeAssignmentSubjects, mondayOf, nextSubjectColor, proposeStepDates, rolloverOverdueStepsInState, reportStepSchema, stepSchema, subjectColors, subjectSchema, subjectTextColor, subjectsForAssignments, subjectsSchema, suggestMove } from "./demo";
 
 describe("démonstration", () => {
   it("crée plusieurs rendus valides sur trois semaines, sans cours", () => {
@@ -59,6 +59,31 @@ describe("démonstration", () => {
 
   it("trouve le lundi même lorsque le jour est un dimanche", () => {
     expect(localDate(mondayOf(new Date(2026, 11, 6)))).toBe("2026-11-30");
+  });
+
+  it("reporte automatiquement les seules étapes inachevées des rendus actifs", () => {
+    const now = new Date(2026, 11, 8, 9);
+    const assignments = [{
+      ...demoAssignments(now)[0],
+      steps: [
+        { id: "late", title: "En retard", date: "2026-12-07", done: false, durationMinutes: 30 },
+        { id: "done", title: "Terminée", date: "2026-12-07", done: true, durationMinutes: 30 },
+        { id: "today", title: "Aujourd’hui", date: "2026-12-08", done: false, durationMinutes: 30 },
+        { id: "future", title: "Plus tard", date: "2026-12-09", done: false, durationMinutes: 30 },
+      ],
+    }, {
+      ...demoAssignments(now)[1],
+      submittedAt: new Date().toISOString(),
+      steps: [{ id: "submitted", title: "Déposé", date: "2026-12-07", done: false }],
+    }];
+    const result = rolloverOverdueStepsInState(assignments, now);
+    expect(result.count).toBe(1);
+    expect(result.assignments[0].steps[0]).toMatchObject({
+      date: "2026-12-08",
+      autoReportedFrom: "2026-12-07",
+    });
+    expect(result.assignments[0].steps[1].done).toBe(true);
+    expect(result.assignments[1].steps[0].date).toBe("2026-12-07");
   });
 
   it("accepte les anciennes étapes et calcule les durées restantes, estimées ou non", () => {

@@ -16,6 +16,8 @@ export const stepSchema = z.object({
   date: z.string().regex(datePattern).or(z.literal("")),
   done: z.boolean(),
   durationMinutes: z.number().int().min(1).max(1440).nullable().optional(),
+  autoReportedFrom: z.string().regex(datePattern).nullable().optional(),
+  autoReportedAt: z.string().nullable().optional(),
 });
 
 export const assignmentSchema = z.object({
@@ -144,6 +146,28 @@ export function addDays(date: Date, amount: number): Date {
   result.setHours(12, 0, 0, 0);
   result.setDate(result.getDate() + amount);
   return result;
+}
+
+export function rolloverOverdueStepsInState(assignments: Assignment[], today: Date) {
+  const todayKey = localDate(today);
+  let count = 0;
+  const next = assignments.map((assignment) => {
+    if (assignment.finished || assignment.submittedAt) return assignment;
+    let changed = false;
+    const steps = assignment.steps.map((step) => {
+      if (step.done || !step.date || step.date >= todayKey) return step;
+      changed = true;
+      count++;
+      return {
+        ...step,
+        date: todayKey,
+        autoReportedFrom: step.date,
+        autoReportedAt: today.toISOString(),
+      };
+    });
+    return changed ? { ...assignment, steps } : assignment;
+  });
+  return { assignments: next, count };
 }
 
 export function mondayOf(date: Date): Date {

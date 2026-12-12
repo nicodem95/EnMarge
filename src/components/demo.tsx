@@ -293,6 +293,7 @@ export function Demo() {
   const [proposalError, setProposalError] = useState("");
   const [storageError, setStorageError] = useState("");
   const [databaseError, setDatabaseError] = useState("");
+  const [dismissedRolloverDay, setDismissedRolloverDay] = useState("");
   const [authError, setAuthError] = useState("");
   const [authUser, setAuthUser] = useState<{ id: string; name: string; email: string } | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -656,7 +657,12 @@ export function Demo() {
     }
     const previous = { assignments, subjects };
     const next = { ...previous, assignments: assignments.map((item) => item.id === assignmentId ? {
-      ...item, steps: item.steps.map((entry) => entry.id === stepId ? { ...entry, date } : entry),
+      ...item, steps: item.steps.map((entry) => entry.id === stepId ? {
+        ...entry,
+        date,
+        autoReportedFrom: null,
+        autoReportedAt: null,
+      } : entry),
     } : item) };
     const localSnapshot = (state: DemoState) => JSON.stringify({
       ...state, sessionId: sessionIdRef.current, ownerId: ownerIdRef.current,
@@ -974,6 +980,10 @@ export function Demo() {
   const nextWorkDate = days.map(localDate).find((date) => date > selected && dayLoad(assignments, date).count > 0);
   const nextWorkLoad = nextWorkDate ? dayLoad(assignments, nextWorkDate) : null;
   const totalSteps = assignments.reduce((total, item) => total + item.steps.length, 0);
+  const rolloverDay = today ? localDate(today) : "";
+  const rolloverCount = today ? assignments.reduce((total, assignment) => total + assignment.steps.filter((step) => (
+    !step.done && step.date === rolloverDay && step.autoReportedFrom
+  )).length, 0) : 0;
   function reorderSteps(from: number, to: number) {
     if (!assignments || !active || from < 0 || to < 0 || from >= active.steps.length || to >= active.steps.length || from === to) return;
     save(assignments.map((item) => item.id === active.id ? { ...item, steps: arrayMove(item.steps, from, to) } : item));
@@ -1018,6 +1028,12 @@ export function Demo() {
         {authError && <p className="error-banner" role="alert">{authError}</p>}
         {reportError && <p className="error-banner" role="alert">{reportError}</p>}
         {reportBusy && <p className="muted" role="status">Enregistrement du report…</p>}
+        {rolloverCount > 0 && dismissedRolloverDay !== rolloverDay && (
+          <p className="rollover-banner" role="status">
+            {rolloverCount} tâche{rolloverCount > 1 ? "s ont" : " a"} été reportée{rolloverCount > 1 ? "s" : ""} à aujourd’hui.
+            <button type="button" className="text-button" onClick={() => setDismissedRolloverDay(rolloverDay)}>J’ai vu</button>
+          </p>
+        )}
         <PwaSupport />
 
         {tab === "agenda" ? (

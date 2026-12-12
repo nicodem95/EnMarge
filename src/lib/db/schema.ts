@@ -120,6 +120,8 @@ export const assignmentSteps = pgTable("assignment_steps", {
   date: varchar("date", { length: 10 }).notNull().default(""),
   done: boolean("done").notNull().default(false),
   durationMinutes: integer("duration_minutes"),
+  autoReportedFrom: varchar("auto_reported_from", { length: 10 }),
+  autoReportedAt: text("auto_reported_at"),
   position: integer("position").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [

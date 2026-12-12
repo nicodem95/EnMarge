@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/server";
 import { isSameOrigin } from "@/lib/request-origin";
 import { demoStateSchema, reportStepSchema } from "@/lib/demo";
-import { getDemoSession, getOrCreateDemoSession, getOrCreateUserDemoSession, loadDemoState, saveDemoState, reportStepDate, demoSessionMaxAge } from "@/lib/db/demo-state";
+import { getDemoSession, getOrCreateDemoSession, getOrCreateUserDemoSession, loadDemoState, saveDemoState, reportStepDate, rolloverOverdueSteps, demoSessionMaxAge } from "@/lib/db/demo-state";
 
 const cookieName = "en-marge-demo-session";
 
@@ -69,6 +69,7 @@ export async function GET() {
       session = anonymousSession;
       sessionToken = anonymousSession.token;
     }
+    if (session.initialized) await rolloverOverdueSteps(session.id, new Date());
     const state = session.initialized ? await loadDemoState(session.id) : null;
     const response = NextResponse.json(
       {

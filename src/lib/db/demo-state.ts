@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { demoStateSchema, reportStepSchema, type Assignment, type Subject } from "@/lib/demo";
+import { reminderDateTime } from "@/lib/notifications";
 import { getDatabase } from "./index";
 import { assignmentSteps, assignments, demoSessions, subjects } from "./schema";
 
@@ -16,7 +17,11 @@ export async function reportStepDate(sessionId: string, input: unknown, userId: 
       gt(demoSessions.expiresAt, now),
     )).for("update").limit(1);
     if (!session) return false;
-    const rows = await tx.update(assignmentSteps).set({ date: change.date }).where(and(
+    const rows = await tx.update(assignmentSteps).set({
+      date: change.date,
+      autoReportedFrom: null,
+      autoReportedAt: null,
+    }).where(and(
       eq(assignmentSteps.demoSessionId, sessionId),
       eq(assignmentSteps.assignmentId, change.assignmentId),
       eq(assignmentSteps.id, change.stepId),
@@ -141,7 +146,15 @@ export async function loadDemoState(sessionId: string) {
 
   for (const step of stepRows) {
     const steps = stepsByAssignmentId.get(step.assignmentId) ?? [];
-    steps.push({ id: step.id, title: step.title, date: step.date, done: step.done, durationMinutes: step.durationMinutes });
+    steps.push({
+      id: step.id,
+      title: step.title,
+      date: step.date,
+      done: step.done,
+      durationMinutes: step.durationMinutes,
+      autoReportedFrom: step.autoReportedFrom,
+      autoReportedAt: step.autoReportedAt,
+    });
     stepsByAssignmentId.set(step.assignmentId, steps);
   }
 
@@ -164,6 +177,102 @@ export async function loadDemoState(sessionId: string) {
       steps: stepsByAssignmentId.get(assignment.id) ?? [],
     })),
   };
+}
+
+export async function rolloverOverdueSteps(sessionId: string, now: Date): Promise<number> {
+  const today = reminderDateTime(now).slice(0, 10);
+  const db = getDatabase();
+  return db.transaction(async (tx) => {
+    const rows = await tx.select({
+      id: assignmentSteps.id,
+      assignmentId: assignmentSteps.assignmentId,
+      date: assignmentSteps.date,
+    }).from(assignmentSteps).innerJoin(assignments, and(
+      eq(assignments.demoSessionId, assignmentSteps.demoSessionId),
+      eq(assignments.id, assignmentSteps.assignmentId),
+    )).where(and(
+      eq(assignmentSteps.demoSessionId, sessionId),
+      ne(assignmentSteps.date, ""),
+      lt(assignmentSteps.date, today),
+      eq(assignmentSteps.done, false),
+      eq(assignments.finished, false),
+      isNull(assignments.submittedAt),
+    ));
+
+    let count = 0;
+    for (const row of rows) {
+      const updated = await tx.update(assignmentSteps).set({
+        date: today,
+        autoReportedFrom: row.date,
+        autoReportedAt: now.toISOString(),
+      }).where(and(
+        eq(assignmentSteps.demoSessionId, sessionId),
+        eq(assignmentSteps.assignmentId, row.assignmentId),
+        eq(assignmentSteps.id, row.id),
+        eq(assignmentSteps.date, row.date),
+        eq(assignmentSteps.done, false),
+      )).returning({ id: assignmentSteps.id });
+      count += updated.length;
+    }
+    if (count) {
+      await tx.update(demoSessions).set({
+        updatedAt: now,
+        expiresAt: new Date(now.getTime() + demoSessionMaxAge * 1000),
+      }).where(eq(demoSessions.id, sessionId));
+    }
+    return count;
+  });
+}
+
+export async function rolloverOverdueStepsAll(now: Date): Promise<number> {
+  const today = reminderDateTime(now).slice(0, 10);
+  const db = getDatabase();
+  return db.transaction(async (tx) => {
+    const rows = await tx.select({
+      sessionId: assignmentSteps.demoSessionId,
+      id: assignmentSteps.id,
+      assignmentId: assignmentSteps.assignmentId,
+      date: assignmentSteps.date,
+    }).from(assignmentSteps).innerJoin(assignments, and(
+      eq(assignments.demoSessionId, assignmentSteps.demoSessionId),
+      eq(assignments.id, assignmentSteps.assignmentId),
+    )).where(and(
+      ne(assignmentSteps.date, ""),
+      lt(assignmentSteps.date, today),
+      eq(assignmentSteps.done, false),
+      eq(assignments.finished, false),
+      isNull(assignments.submittedAt),
+    ));
+
+    let count = 0;
+    const touchedSessions = new Set<string>();
+    for (const row of rows) {
+      const updated = await tx.update(assignmentSteps).set({
+        date: today,
+        autoReportedFrom: row.date,
+        autoReportedAt: now.toISOString(),
+      }).where(and(
+        eq(assignmentSteps.demoSessionId, row.sessionId),
+        eq(assignmentSteps.assignmentId, row.assignmentId),
+        eq(assignmentSteps.id, row.id),
+        eq(assignmentSteps.date, row.date),
+        eq(assignmentSteps.done, false),
+      )).returning({ id: assignmentSteps.id });
+      if (updated.length) {
+        count++;
+        touchedSessions.add(row.sessionId);
+      }
+    }
+    if (touchedSessions.size) {
+      for (const sessionId of touchedSessions) {
+        await tx.update(demoSessions).set({
+          updatedAt: now,
+          expiresAt: new Date(now.getTime() + demoSessionMaxAge * 1000),
+        }).where(eq(demoSessions.id, sessionId));
+      }
+    }
+    return count;
+  });
 }
 
 export async function saveDemoState(sessionId: string, input: unknown, userId: string | null): Promise<boolean> {
@@ -228,6 +337,8 @@ export async function saveDemoState(sessionId: string, input: unknown, userId: s
         date: step.date,
         done: step.done,
         durationMinutes: step.durationMinutes ?? null,
+        autoReportedFrom: step.autoReportedFrom ?? null,
+        autoReportedAt: step.autoReportedAt ?? null,
         position,
       })));
       if (stepValues.length) await tx.insert(assignmentSteps).values(stepValues);

@@ -3,6 +3,7 @@ import { and, asc, eq, gt, isNull, lt, lte, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDatabase } from "@/lib/db";
 import { assignments, assignmentSteps, demoSessions, pushDeliveries, pushSubscriptions, sessions } from "@/lib/db/schema";
+import { rolloverOverdueStepsAll } from "@/lib/db/demo-state";
 import { deadlineReminders, morningReminder, reminderDateTime, reminderDays, reminderHours, type Reminder } from "@/lib/notifications";
 import { pushConfiguration, pushStatus, sendPush } from "@/lib/push";
 
@@ -20,7 +21,14 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Non autorisé." }, { status: 401 });
   }
   const now = new Date();
-  if (!reminderHours(now)) return NextResponse.json({ sent: 0, failed: 0, expired: 0 });
+  let rolledOver = 0;
+  try {
+    rolledOver = await rolloverOverdueStepsAll(now);
+  } catch {
+    console.error("Automatic step rollover failed.");
+    return NextResponse.json({ error: "Impossible de reporter les étapes en retard." }, { status: 503 });
+  }
+  if (!reminderHours(now)) return NextResponse.json({ sent: 0, failed: 0, expired: 0, rolledOver });
   const { today, tomorrow } = reminderDays(now);
   let sent = 0;
   let failed = 0;
@@ -45,7 +53,7 @@ export async function GET(request: Request) {
       for (const subscription of batch) {
         if (Date.now() - now.getTime() > 240_000) {
           console.error("Reminder batch exceeded its execution budget.");
-          return NextResponse.json({ sent, failed, expired, error: "Envoi incomplet : limite de durée." }, { status: 503 });
+          return NextResponse.json({ sent, failed, expired, rolledOver, error: "Envoi incomplet : limite de durée." }, { status: 503 });
         }
         const renders = await db.select({ id: assignments.id, deadline: assignments.deadline, submittedAt: assignments.submittedAt })
           .from(assignments).innerJoin(demoSessions, eq(demoSessions.id, assignments.demoSessionId))
@@ -112,7 +120,7 @@ export async function GET(request: Request) {
       }
       cursor = batch[batch.length - 1].id;
     } while (cursor);
-    return NextResponse.json({ sent, failed, expired }, { status: failed || uncertain.length ? 503 : 200, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ sent, failed, expired, rolledOver }, { status: failed || uncertain.length ? 503 : 200, headers: { "Cache-Control": "no-store" } });
   } catch {
     console.error("The scheduled reminder database request failed.");
     return NextResponse.json({ error: "Impossible de terminer les rappels." }, { status: 503 });

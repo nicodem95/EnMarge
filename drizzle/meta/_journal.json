@@ -43,6 +43,13 @@
       "when": 1796547521065,
       "tag": "0005_common_paibok",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797084396045,
+      "tag": "0006_fair_lord_hawal",
+      "breakpoints": true
     }
   ]
 }
